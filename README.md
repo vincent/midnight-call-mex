@@ -1,0 +1,43 @@
+# Midnight Call MEX
+
+Night-shift private ambulance survival in pixel-art Mexico City.
+
+- `CONCEPT.md` — game concept and decisions
+- `PROTOTYPE_PLAN.md` — prototype milestones
+- `game/` — Godot 4 project
+
+## Run the prototype
+
+1. Install **Godot 4.7** (standard build, not .NET): https://godotengine.org/download
+2. Open Godot → **Import** → select `game/project.godot`.
+3. Press **F5** to play.
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Gas | W / ↑ | RT or A |
+| Brake / reverse | S / ↓ | LT or B |
+| Steer | A D / ← → | Left stick / D-pad |
+| Drift | Brake + steer at speed | LT + stick |
+| Siren | Space | X |
+| Reset car | R | Back |
+| Debug overlay | F1 | |
+| Quit | Esc | |
+
+Keys use physical positions: on AZERTY, use ZQSD.
+
+## Tuning
+
+Every gameplay value (speed, grip, drift, damage, camera, traffic) is in
+`game/scripts/autoload/tuning.gd`. Change a value, press F5, drive.
+
+## Automated checks
+
+```sh
+cd game
+# 2-minute scripted drive + report (speed, drift, crashes, traffic jams)
+godot --headless -- --autodrive --quit-after=7200
+# Screenshot (needs a display)
+godot -- --autodrive --screenshot=/tmp/shot.png --screenshot-frame=170 --quit-after=175
+```

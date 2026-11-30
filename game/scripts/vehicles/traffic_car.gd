@@ -1,0 +1,259 @@
+class_name TrafficCar
+extends CharacterBody2D
+## Lane-following traffic on the district road graph.
+## Drives on the right, picks a random turn at each intersection, stops when something is ahead,
+## honks and nudges forward when blocked too long, and reacts (badly) to the siren.
+
+enum Kind { CAR, TAXI, MICROBUS }
+enum Reaction { NONE, YIELD, FREEZE, IGNORE }
+
+const CAR_COLORS := [Color("#7a2b35"), Color("#2c4a72"), Color("#bdb7a6"), Color("#3a3a43"), Color("#5f7035"), Color("#8a6a2a")]
+
+var kind := Kind.CAR
+var district: District
+var cruise_speed := 70.0
+var speed := 0.0
+var reaction := Reaction.NONE
+
+var _from := Vector2i.ZERO
+var _to := Vector2i.ZERO
+var _lane := 0
+var _dir := Vector2.RIGHT
+var _offset := 10.0
+var _waypoints: Array[Vector2] = []
+var _pull := 0.0
+var _siren_timer := 0.0
+var _blocked_time := 0.0
+var _ignore_block := 0.0
+var _stuck_time := 0.0
+var _bump_vel := Vector2.ZERO
+var _bump_spin := 0.0
+var _bump_time := 0.0
+var _honk_cooldown := 0.0
+var _overtake := 0.0
+var _color := Color.WHITE
+var _size := Vector2(18, 10)
+var _ahead: ShapeCast2D
+
+
+## Place the car on segment a→b, `along` = 0..1 of the way, before adding it to the tree.
+func setup(d: District, a: Vector2i, b: Vector2i, along: float, lane: int) -> void:
+	district = d
+	_lane = lane
+	_set_segment(a, b, false)
+	var start := d.node_pos(a) + _dir.rotated(PI / 2.0) * _offset
+	position = start.lerp(_waypoints[-1], along)
+	rotation = _dir.angle()
+
+
+func _ready() -> void:
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	collision_layer = 4
+	collision_mask = 1 | 2 | 4 | 8
+	z_index = 2
+	match kind:
+		Kind.MICROBUS:
+			_size = Vector2(28, 12)
+			_color = Color("#3f8a57")
+			cruise_speed = Tuning.traffic_speed * 0.85
+		Kind.TAXI:
+			_color = Color("#e6e1d8")
+			cruise_speed = Tuning.traffic_speed * 1.15
+		_:
+			_color = CAR_COLORS[randi() % CAR_COLORS.size()]
+			cruise_speed = Tuning.traffic_speed
+	cruise_speed += randf_range(-Tuning.traffic_speed_variance, Tuning.traffic_speed_variance)
+
+	var cs := CollisionShape2D.new()
+	var shape := RectangleShape2D.new()
+	shape.size = _size
+	cs.shape = shape
+	add_child(cs)
+
+	_ahead = ShapeCast2D.new()
+	var probe := RectangleShape2D.new()
+	probe.size = Vector2(10, 8)
+	_ahead.shape = probe
+	_ahead.position = Vector2(_size.x * 0.5 + 6.0, 0)
+	_ahead.target_position = Vector2(14, 0)
+	_ahead.collision_mask = 2 | 4 | 8
+	add_child(_ahead)
+
+	var cone := Fx.make_cone(_size.x * 0.5, 50.0, 18.0, Color(1.0, 0.92, 0.7, 0.16))
+	cone.z_index = -1
+	add_child(cone)
+
+
+func bump(impulse: Vector2) -> void:
+	if impulse.length() < 20.0:
+		return
+	_bump_vel = impulse.limit_length(260.0)
+	_bump_spin = randf_range(-1.0, 1.0) * impulse.length() / 40.0
+	_bump_time = 0.7
+	speed = 0.0
+	_honk(0.5)
+
+
+func _physics_process(delta: float) -> void:
+	_honk_cooldown -= delta
+	if _bump_time > 0.0:
+		_bump_time -= delta
+		var col := move_and_collide(_bump_vel * delta)
+		if col:
+			_bump_vel = _bump_vel.bounce(col.get_normal()) * 0.3
+		_bump_vel = _bump_vel.move_toward(Vector2.ZERO, 260.0 * delta)
+		rotation += _bump_spin * delta
+		_bump_spin = move_toward(_bump_spin, 0.0, 8.0 * delta)
+		return
+
+	_update_siren(delta)
+	if _waypoints.is_empty():
+		_next_segment()
+	var target := _waypoints[0] + _dir.rotated(PI / 2.0) * _pull
+	var to_t := target - position
+	# Reached, or already past it (e.g. after being shoved)?
+	if to_t.length() < maxf(speed * delta, 1.0) + 1.5 or to_t.dot(_dir) < -2.0:
+		_waypoints.pop_front()
+		if _waypoints.is_empty():
+			_next_segment()
+		return
+
+	var target_speed := cruise_speed
+	if reaction == Reaction.YIELD:
+		target_speed *= 0.3
+	elif reaction == Reaction.FREEZE:
+		target_speed = 0.0
+	var blocked := _ahead.is_colliding() and _ignore_block <= 0.0
+	_ignore_block = maxf(0.0, _ignore_block - delta)
+	_overtake = maxf(0.0, _overtake - delta)
+	if blocked:
+		target_speed = 0.0
+		_blocked_time += delta
+		if _blocked_time > Tuning.honk_after_blocked:
+			_blocked_time = 0.0
+			_honk(1.0)
+			if _blocked_by_player():
+				_overtake = 2.5        # go around through the opposite lane
+				_ignore_block = 2.5
+			else:
+				_ignore_block = 0.7    # CDMX rules: honk, then go anyway
+	else:
+		_blocked_time = 0.0
+
+	speed = move_toward(speed, target_speed, 140.0 * delta)
+	var dir := to_t.normalized()
+	rotation = rotate_toward(rotation, dir.angle(), 8.0 * delta)
+	velocity = dir * speed
+	move_and_slide()   # slide along obstacles instead of stopping dead
+	var hit := get_slide_collision_count() > 0
+	if hit or (speed < 5.0 and reaction != Reaction.FREEZE):
+		_stuck_time += delta
+	else:
+		_stuck_time = 0.0
+	if _stuck_time > 8.0 and _far_from_player(320.0):
+		_respawn()
+
+
+func _set_segment(a: Vector2i, b: Vector2i, with_entry: bool) -> void:
+	_from = a
+	_to = b
+	_dir = (district.node_pos(b) - district.node_pos(a)).normalized()
+	_offset = district.lane_offset(a, b, _lane)
+	var right := _dir.rotated(PI / 2.0)
+	var horizontal := a.y == b.y
+	_waypoints.clear()
+	if with_entry:
+		_waypoints.append(district.node_pos(a) + right * _offset + _dir * district.cross_half(a, horizontal))
+	_waypoints.append(district.node_pos(b) + right * _offset - _dir * district.cross_half(b, horizontal))
+
+
+func _next_segment() -> void:
+	var options := district.neighbors_of(_to)
+	options.erase(_from)
+	if options.is_empty():
+		options = [_from]
+	_set_segment(_to, options[randi() % options.size()], true)
+
+
+func _update_siren(delta: float) -> void:
+	var p := GameState.player as Ambulance
+	var in_range := p != null and p.siren_on and position.distance_to(p.global_position) < Tuning.siren_radius
+	if in_range:
+		_siren_timer = 2.0
+		if reaction == Reaction.NONE:
+			var r := randf()
+			var yield_chance := Tuning.siren_yield_chance * (0.5 if kind == Kind.MICROBUS else 1.0)
+			if r < yield_chance:
+				reaction = Reaction.YIELD
+			elif r < yield_chance + Tuning.siren_freeze_chance:
+				reaction = Reaction.FREEZE
+			else:
+				reaction = Reaction.IGNORE
+	else:
+		_siren_timer -= delta
+		if _siren_timer <= 0.0:
+			reaction = Reaction.NONE
+	var pull_target := 0.0
+	if _overtake > 0.0:
+		pull_target = -_offset * 2.0
+	elif reaction == Reaction.YIELD:
+		pull_target = 9.0
+	_pull = move_toward(_pull, pull_target, 40.0 * delta)
+
+
+func _blocked_by_player() -> bool:
+	for i in _ahead.get_collision_count():
+		if _ahead.get_collider(i) == GameState.player:
+			return true
+	return false
+
+
+func _far_from_player(dist: float) -> bool:
+	return GameState.player == null or position.distance_to(GameState.player.global_position) > dist
+
+
+func _respawn() -> void:
+	for i in 12:
+		var a := Vector2i(randi_range(0, District.BLOCKS_X), randi_range(0, District.BLOCKS_Y))
+		var ns := district.neighbors_of(a)
+		var b := ns[randi() % ns.size()]
+		var p := district.node_pos(a).lerp(district.node_pos(b), 0.5)
+		if not _far_from_player(0.0) and p.distance_to(GameState.player.global_position) < 320.0:
+			continue
+		setup(district, a, b, 0.5, _lane)
+		speed = 0.0
+		_stuck_time = 0.0
+		reaction = Reaction.NONE
+		reset_physics_interpolation()
+		return
+
+
+func _honk(chance: float) -> void:
+	if _honk_cooldown > 0.0 or randf() > chance or GameState.player == null:
+		return
+	var d := position.distance_to(GameState.player.global_position)
+	if d < 260.0:
+		_honk_cooldown = 3.0
+		Sfx.play("horn", linear_to_db(clampf(1.0 - d / 260.0, 0.05, 1.0)) - 6.0, randf_range(0.9, 1.1))
+
+
+func _draw() -> void:
+	var h := _size * 0.5
+	draw_rect(Rect2(-h + Vector2(1.5, 1.5), _size), Color(0, 0, 0, 0.4))
+	draw_rect(Rect2(-h, _size), _color)
+	match kind:
+		Kind.TAXI:   # CDMX pink-and-white taxi
+			draw_rect(Rect2(h.x - 5, -h.y, 5, _size.y), Color("#d6407a"))
+			draw_rect(Rect2(-h.x, -h.y, 3, _size.y), Color("#d6407a"))
+			draw_rect(Rect2(-1, -2, 2, 4), Color("#f2e9a0"))
+		Kind.MICROBUS:
+			draw_rect(Rect2(-h.x + 1, -h.y + 1, _size.x - 6, _size.y - 2), Color("#d8d4c8"))
+			for i in 4:
+				draw_rect(Rect2(-h.x + 3 + i * 5, -h.y, 3, 1), Color("#1d2433"))
+				draw_rect(Rect2(-h.x + 3 + i * 5, h.y - 1, 3, 1), Color("#1d2433"))
+	draw_rect(Rect2(h.x - 7, -h.y + 1, 2, _size.y - 2), Color("#1d2433"))   # windshield
+	draw_rect(Rect2(-h.x + 3, -h.y + 1, 2, _size.y - 2), Color("#1d2433"))  # rear window
+	draw_rect(Rect2(h.x - 1, -h.y + 1, 1, 2), Color("#fff3c0"))
+	draw_rect(Rect2(h.x - 1, h.y - 3, 1, 2), Color("#fff3c0"))
+	draw_rect(Rect2(-h.x, -h.y + 1, 1, 2), Color("#a01c1c"))
+	draw_rect(Rect2(-h.x, h.y - 3, 1, 2), Color("#a01c1c"))
