@@ -76,8 +76,9 @@ func lane_path(_key: Dictionary, _lane: int) -> Dictionary:
 
 
 ## Draws the minimap background into `canvas` (local coords, size `size`), centered on `focus` when the
-## network is larger than the minimap. Returns the world -> minimap transform for markers.
-func draw_minimap(_canvas: CanvasItem, _size: Vector2, _focus: Vector2) -> Transform2D:
+## network is larger than the minimap. `view_px` = world px across (0 = the network default; the full-screen
+## map passes a wider one). Returns the world -> minimap transform for markers.
+func draw_minimap(_canvas: CanvasItem, _size: Vector2, _focus: Vector2, _view_px := 0.0) -> Transform2D:
 	return Transform2D.IDENTITY
 
 

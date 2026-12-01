@@ -47,15 +47,20 @@ var cam_lookahead_max := 80.0
 var cam_smoothing := 5.0
 var shake_per_impact := 0.04
 var shake_max := 4.0
+var cam_zoom_levels: Array[float] = [0.5, 0.75, 1.0, 1.5, 2.0]   ## PgUp / PgDn step through these.
+var cam_zoom_reset_speed := 40.0      ## Driving faster than this (px/s) eases the zoom back to 1.
+var cam_zoom_reset_rate := 1.5        ## Zoom units per second while easing back.
+var cam_zoom_smoothing := 6.0
 
 # --- Shift and calls (M2) -------------------------------------------------
 var shift_length := 600.0             ## Real seconds for a full 22:00 → 06:00 shift.
 var first_call_delay := 3.0
 var call_gap_min := 6.0               ## Seconds between a finished call and the next one.
 var call_gap_max := 12.0
-var call_min_distance := 350.0        ## New calls appear at least this far from the ambulance...
-var call_max_distance := 2400.0       ## ...and at most this far (straight line, px). On the city map, 600 m
-                                      ## straight is ~1 km of driving.
+var call_gap_distance := 800.0        ## ...and the ambulance must also drive this far (px) before the next one.
+var call_min_distance := 525.0        ## New calls appear at least this far from the ambulance...
+var call_max_distance := 4800.0       ## ...and at most this far (straight line, px). On the city map, 1200 m
+                                      ## straight is ~2 km of driving.
 var call_time_base := 35.0            ## Seconds before another ambulance takes the call...
 var call_time_per_px := 0.04          ## ...plus this much per px of distance.
 var arrival_radius := 24.0

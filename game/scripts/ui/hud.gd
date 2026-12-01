@@ -14,8 +14,15 @@ var nav: RoadNet
 var roads: RoadGraph   ## Map mode only (road name above the speed; debug panel: road under the ambulance).
 var surface: MapSurface   ## Map mode only (median / furniture blocking toggles in the footer).
 var traffic: Array[TrafficCar] = []
+var camera: ChaseCamera   ## Optional: its zoom keys are locked while the full-screen map is open.
 var show_debug := false
+var show_map := false     ## M: full-screen map behind the HUD.
+var map_view := 6000.0    ## World px across the full-screen map (PgUp / PgDn while it is open).
 
+const MAP_VIEW_MIN := 2000.0
+const MAP_VIEW_MAX := 16000.0
+
+var _bigmap: Control       ## Full-screen map, drawn under everything else.
 var _panel: Control
 var _minimap: Control  ## Clips the minimap.
 var _font: Font
@@ -35,6 +42,12 @@ func _ready() -> void:
 	if _font is FontFile:
 		_font = (_font as FontFile).duplicate()
 		(_font as FontFile).antialiasing = TextServer.FONT_ANTIALIASING_NONE
+	_bigmap = Control.new()
+	_bigmap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bigmap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bigmap.visible = false
+	add_child(_bigmap)   # first child = drawn first, behind the HUD
+	_bigmap.draw.connect(_draw_bigmap)
 	_panel = Control.new()
 	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -67,6 +80,20 @@ func _on_toast(text: String, color: Color) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("debug_toggle"):
 		show_debug = not show_debug
+	elif event.is_action_pressed("toggle_map") and nav:
+		set_map_open(not show_map)
+	elif show_map and event.is_action_pressed("zoom_in"):
+		map_view = clampf(map_view / 1.5, MAP_VIEW_MIN, MAP_VIEW_MAX)
+		get_viewport().set_input_as_handled()
+	elif show_map and event.is_action_pressed("zoom_out"):
+		map_view = clampf(map_view * 1.5, MAP_VIEW_MIN, MAP_VIEW_MAX)
+		get_viewport().set_input_as_handled()
+
+
+func set_map_open(open: bool) -> void:
+	show_map = open
+	if camera:
+		camera.zoom_locked = open
 
 
 func _process(delta: float) -> void:
@@ -81,7 +108,11 @@ func _process(delta: float) -> void:
 		_toasts.pop_front()
 	_shown_money = move_toward(_shown_money, GameState.money, maxf(400.0, absf(GameState.money - _shown_money) * 3.0) * delta)
 	_panel.queue_redraw()
-	_minimap.visible = nav != null and ambulance != null and not (calls and calls.state == CallManager.State.TREATING)
+	var can_map := nav != null and ambulance != null and not (calls and calls.state == CallManager.State.TREATING)
+	_bigmap.visible = can_map and show_map
+	if _bigmap.visible:
+		_bigmap.queue_redraw()
+	_minimap.visible = can_map and not show_map
 	if _minimap.visible:
 		_minimap.queue_redraw()
 
@@ -102,10 +133,11 @@ func _draw_hud() -> void:
 		_draw_objective()
 		_draw_radio()
 		_draw_toasts()
-		_draw_target_arrow()   # last, so the radio box never hides it
-	if nav:
+		if not show_map:
+			_draw_target_arrow()   # last, so the radio box never hides it
+	if nav and not show_map:
 		_panel.draw_rect(MINIMAP.grow(2.0), Color(0, 0, 0, 0.7))
-	_text(Vector2(6, 266), "WASD drive · brake+steer drift · SPACE siren / CPR · R reset · F1 debug", 7, Color("#7a7a86"))
+	_text(Vector2(6, 266), "WASD drive · SPACE siren/CPR · M map · PgUp/Dn zoom · R reset · F1 debug", 7, Color("#7a7a86"))
 	if surface:
 		_text(Vector2(300, 266), "F3 medians %s · F4 furniture %s" % [_on_off(surface.medians_solid),
 			_on_off(surface.props_solid)], 7, Color("#7a7a86"), 174, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -247,9 +279,21 @@ func _draw_toasts() -> void:
 ## Minimap: background from the RoadNet (whole District, or the city around the player), then the objective,
 ## the rival and the player. Markers outside it are pinned to its border.
 func _draw_minimap() -> void:
-	var m := _minimap
-	var xf := nav.draw_minimap(m, MINIMAP.size, ambulance.global_position)
-	var inner := Rect2(Vector2(3, 3), MINIMAP.size - Vector2(6, 6))
+	var xf := nav.draw_minimap(_minimap, MINIMAP.size, ambulance.global_position)
+	_draw_map_markers(_minimap, xf, Rect2(Vector2(3, 3), MINIMAP.size - Vector2(6, 6)))
+
+
+## Full-screen map (M), same content as the minimap over a wider area. The HUD draws on top.
+func _draw_bigmap() -> void:
+	var size := _bigmap.size
+	var xf := nav.draw_minimap(_bigmap, size, ambulance.global_position, map_view)
+	_draw_map_markers(_bigmap, xf, Rect2(Vector2(8, 8), size - Vector2(16, 16)))
+	var label := "MAPA · %.1f km  ·  PgUp/PgDn zoom · M close" % (Tuning.meters(map_view) / 1000.0)
+	_bigmap.draw_string(_font, Vector2(MINIMAP.end.x - 150, 14), label, HORIZONTAL_ALIGNMENT_RIGHT, 150, 7, Color("#9a9aa6"))
+
+
+## Objective, rival and player on a map canvas; markers outside `inner` are pinned to its border.
+func _draw_map_markers(m: CanvasItem, xf: Transform2D, inner: Rect2) -> void:
 	if calls and calls.has_target() and fmod(Time.get_ticks_msec() / 300.0, 2.0) < 1.4:
 		var c := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
 		m.draw_circle(_pin(xf * calls.target_position(), inner), 3.0, c)
@@ -304,7 +348,7 @@ func _draw_debug() -> void:
 		"pos %.0f, %.0f" % [ambulance.global_position.x, ambulance.global_position.y],
 		"traffic %d" % traffic.size(),
 		"calls %d done / %d lost" % [GameState.calls_done, GameState.calls_lost],
-		"call state %s  next %.1fs" % [CallManager.State.keys()[calls.state], calls.debug_wait()] if calls else "no call manager",
+		"call %s  next %.1fs / %dm" % [CallManager.State.keys()[calls.state], calls.debug_wait(), int(Tuning.meters(calls.debug_gap()))] if calls else "no call manager",
 	]
 	if roads:
 		lines.append(_road_text())

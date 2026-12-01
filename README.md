@@ -22,6 +22,8 @@ Night-shift private ambulance survival in pixel-art Mexico City.
 | Steer | A D / ← → | Left stick / D-pad |
 | Drift | Brake + steer at speed | LT + stick |
 | Siren / CPR compression | Space | X |
+| Full-screen map | M | Y |
+| Zoom in / out (driving resets it; zooms the map when it is open) | PgUp / PgDn | |
 | Reset car | R | Back |
 | Debug overlay | F1 | |
 | Road graph overlay (map) | F2 | |
@@ -72,6 +74,7 @@ godot --headless --script res://tests/test_map.gd         # map data, import set
 godot --headless --script res://tests/test_map_drive.gd   # ambulance vs buildings, surface slowdown
 godot --headless --script res://tests/test_roads.gd       # road graph vs collision grid, spawn, routing
 godot --headless --script res://tests/test_map_gameplay.gd  # hospitals, call sites, routes, traffic lanes, minimap
+godot --headless --script res://tests/test_controls.gd      # camera zoom, full-screen map, distance gap between calls
 godot --headless -- --autodrive --quit-after=1800         # scripted drive on the map
 ```
 

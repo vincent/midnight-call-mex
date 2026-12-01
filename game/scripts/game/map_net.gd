@@ -398,8 +398,8 @@ func _draw_roofs() -> void:
 		_roof.draw_string(font, Vector2(c.x - 40, c.y + 24), "URGENCIAS", HORIZONTAL_ALIGNMENT_CENTER, 80, 9, Color("#ffd9d9"))
 
 
-func draw_minimap(canvas: CanvasItem, size: Vector2, focus: Vector2) -> Transform2D:
-	var s := size.x / MINIMAP_VIEW
+func draw_minimap(canvas: CanvasItem, size: Vector2, focus: Vector2, view_px := 0.0) -> Transform2D:
+	var s := size.x / (view_px if view_px > 0.0 else MINIMAP_VIEW)
 	var xf := Transform2D(0.0, Vector2(s, s), 0.0, size * 0.5 - focus * s)
 	var view := Rect2(focus - size * 0.5 / s, size / s)
 	canvas.draw_rect(Rect2(Vector2.ZERO, size), Color("#16161c"))

@@ -148,7 +148,7 @@ func lane_path(key: Dictionary, lane: int) -> Dictionary:
 
 # ---------------------------------------------------------------- minimap
 
-func draw_minimap(canvas: CanvasItem, size: Vector2, _focus: Vector2) -> Transform2D:
+func draw_minimap(canvas: CanvasItem, size: Vector2, _focus: Vector2, _view_px := 0.0) -> Transform2D:
 	var d := district
 	var s := minf(size.x / d.map_size.x, size.y / d.map_size.y)
 	var off := (size - d.map_size * s) * 0.5

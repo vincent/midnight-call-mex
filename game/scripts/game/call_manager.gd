@@ -29,6 +29,8 @@ var rival: Rival                ## Optional (M3). While it races, there is no ti
 var call_id := 0                ## Increments with every dispatch.
 
 var _wait := 0.0
+var _gap_left := 0.0            ## px still to drive before the next call (breathing room).
+var _last_pos := Vector2.ZERO
 var _unit := "San Judas 1"
 var _situations: Array = []
 var _hurt_toast_cooldown := 0.0
@@ -66,7 +68,11 @@ func _physics_process(delta: float) -> void:
 	match state:
 		State.WAITING:
 			_wait -= delta
-			if _wait <= 0.0:
+			# Distance actually driven; the cap ignores teleports (reset_car).
+			var step := ambulance.global_position.distance_to(_last_pos)
+			_gap_left -= minf(step, Tuning.max_speed * delta * 2.0)
+			_last_pos = ambulance.global_position
+			if _wait <= 0.0 and _gap_left <= 0.0:
 				_new_call()
 		State.TO_PATIENT:
 			call_time_left -= delta
@@ -186,6 +192,8 @@ func _end_call() -> void:
 	state = State.WAITING
 	site = {}
 	_wait = randf_range(Tuning.call_gap_min, Tuning.call_gap_max)
+	_gap_left = Tuning.call_gap_distance
+	_last_pos = ambulance.global_position
 
 
 func _on_crash(impact: float, _at: Vector2) -> void:
@@ -199,7 +207,12 @@ func _on_crash(impact: float, _at: Vector2) -> void:
 
 ## Seconds until the next call (debug overlay).
 func debug_wait() -> float:
-	return _wait if state == State.WAITING else 0.0
+	return maxf(_wait, 0.0) if state == State.WAITING else 0.0
+
+
+## px still to drive before the next call (debug overlay).
+func debug_gap() -> float:
+	return maxf(_gap_left, 0.0) if state == State.WAITING else 0.0
 
 
 const RIVAL_LINES := [

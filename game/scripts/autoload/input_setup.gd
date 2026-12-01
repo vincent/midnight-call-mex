@@ -9,6 +9,9 @@ func _ready() -> void:
 	_add("steer_left", [_key(KEY_A), _key(KEY_LEFT), _axis(JOY_AXIS_LEFT_X, -1.0), _button(JOY_BUTTON_DPAD_LEFT)])
 	_add("steer_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0), _button(JOY_BUTTON_DPAD_RIGHT)])
 	_add("action", [_key(KEY_SPACE), _button(JOY_BUTTON_X)])
+	_add("toggle_map", [_letter(KEY_M), _button(JOY_BUTTON_Y)])   # the letter M, whatever the layout
+	_add("zoom_in", [_key(KEY_PAGEUP)])
+	_add("zoom_out", [_key(KEY_PAGEDOWN)])
 	# Debug / prototype only
 	_add("debug_toggle", [_key(KEY_F1)])
 	_add("debug_roads", [_key(KEY_F2)])
@@ -28,6 +31,13 @@ func _add(action: StringName, events: Array) -> void:
 func _key(k: Key) -> InputEventKey:
 	var e := InputEventKey.new()
 	e.physical_keycode = k
+	return e
+
+
+## Key by its label (layout dependent), for mnemonic keys like M = map.
+func _letter(k: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = k
 	return e
 
 

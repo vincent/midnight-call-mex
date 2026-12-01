@@ -13,6 +13,8 @@ extends Node2D
 ##   --scenario=NAME       ram, ram-rival, call, call-bad, idle, preview (see AutoDriver)
 ##   --follow-rival        camera follows the rival ambulance
 ##   --district            use the procedural blockout District instead of the map (implied by the ram scenarios)
+##   --map                 open the full-screen map (screenshots)
+##   --zoom=Z              start with camera zoom Z (screenshots)
 
 var district: District          ## District mode only.
 var map: MapStreamer            ## Map mode only.
@@ -102,6 +104,7 @@ func _ready() -> void:
 
 	hud = Hud.new()
 	hud.ambulance = ambulance
+	hud.camera = camera
 	hud.calls = calls
 	hud.rival = rival
 	hud.nav = nav
@@ -109,6 +112,11 @@ func _ready() -> void:
 	hud.surface = map_surface
 	hud.traffic = traffic
 	add_child(hud)
+	if cli.has("map"):
+		hud.set_map_open(true)
+	if cli.has("zoom"):
+		camera.zoom_target = float(cli.zoom)
+		camera.zoom = Vector2.ONE * camera.zoom_target
 
 	if cli.has("autodrive") or cli.has("scenario") or cli.has("quit-after") or cli.has("screenshot"):
 		var bot := AutoDriver.new()
