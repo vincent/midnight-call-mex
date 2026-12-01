@@ -1,5 +1,10 @@
 ; Engine configuration file.
-; Midnight Call MEX — prototype
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -26,16 +31,6 @@ window/size/window_height_override=810
 window/stretch/mode="viewport"
 window/stretch/scale_mode="integer"
 
-[physics]
-
-common/physics_interpolation=true
-
-[rendering]
-
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
-textures/canvas_textures/default_texture_filter=0
-
 [importer_defaults]
 
 texture={
@@ -43,3 +38,13 @@ texture={
 "detect_3d/compress_to": 0,
 "mipmaps/generate": false
 }
+
+[physics]
+
+common/physics_interpolation=true
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
