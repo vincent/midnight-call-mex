@@ -374,6 +374,85 @@ def build_roads(lines, cfg):
     return recs
 
 
+def _heading(line, s):
+    """Unit direction of a line at distance s (central difference over +-1 m)."""
+    L = line.length
+    a, b = line.interpolate(max(s - 1.0, 0.0)), line.interpolate(min(s + 1.0, L))
+    vx, vy = b.x - a.x, b.y - a.y
+    n = math.hypot(vx, vy)
+    return (vx / n, vy / n) if n > 1e-9 else (0.0, 0.0)
+
+
+def build_medians(roads, buildings, cfg):
+    """Median polygons between the two carriageways of divided roads (see `medians:` in style.yaml).
+
+    For each pair of nearby oneway layer-0 candidates (a, b): sample a every step_m, project each sample p onto b
+    (q). Keep the sample when b runs within angle_tol of the opposite direction at q, the segment p-q is roughly
+    perpendicular to a, and the asphalt gap (|pq| - half widths) is in (0, max_gap]. Consecutive kept samples give
+    quads (p_i, p_i+1, q_i+1, q_i); quads touching a building are dropped. The union minus every layer-0 asphalt
+    polygon, opened by min_width/2, is the median. Deterministic: candidates in road order, no randomness."""
+    mc = cfg.get("medians") or {}
+    if not mc.get("enabled", False):
+        return []
+    classes = set(mc["classes"])
+    step, max_gap = float(mc["step_m"]), float(mc["max_gap_m"])
+    cos_tol = math.cos(math.radians(float(mc["angle_tol_deg"])))
+    sin_tol = math.sin(math.radians(float(mc["angle_tol_deg"])))
+    cand = [r for r in roads if r["kind"] == "road" and r["oneway"] and r["cls"] in classes and r["layer"] == 0]
+    if len(cand) < 2:
+        return []
+    geoms = np.array([r["geom"] for r in cand], dtype=object)
+    tree = STRtree(geoms)
+    quads = []
+    for ia, ra in enumerate(cand):
+        a = ra["geom"]
+        reach = ra["width"] / 2 + max_gap + max(r["width"] for r in cand) / 2
+        for ib in sorted(tree.query(a.buffer(reach)).tolist()):
+            if ib <= ia:
+                continue                       # each unordered pair once, sampled along the lower index
+            rb = cand[ib]
+            b = rb["geom"]
+            half = (ra["width"] + rb["width"]) / 2
+            kept = []                          # (s, p, q) or None (gap)
+            n = max(int(a.length // step), 1)
+            for k in range(n + 1):
+                s = min(k * step, a.length)
+                p = a.interpolate(s)
+                q = b.interpolate(b.project(p))
+                dx, dy = q.x - p.x, q.y - p.y
+                d = math.hypot(dx, dy)
+                ok = False
+                if 1e-6 < d and 0 < d - half <= max_gap:
+                    ha = _heading(a, s)
+                    hb = _heading(b, b.project(p))
+                    anti = -(ha[0] * hb[0] + ha[1] * hb[1])          # cos of angle to the opposite direction
+                    perp = abs(ha[0] * dx + ha[1] * dy) / d          # |cos| between a and p->q: 0 = perpendicular
+                    ok = anti >= cos_tol and perp <= sin_tol
+                kept.append((p, q) if ok else None)
+            for k in range(len(kept) - 1):
+                if kept[k] is None or kept[k + 1] is None:
+                    continue
+                (p0, q0), (p1, q1) = kept[k], kept[k + 1]
+                quad = shapely.MultiPoint([p0, p1, q1, q0]).convex_hull
+                if quad.area <= 0 or len(buildings.tree.query(quad, predicate="intersects")
+                                         if buildings.tree is not None else []):
+                    continue
+                quads.append(quad)
+    if not quads:
+        return []
+    raw = unary_union(quads)
+    asph = [r["geom"].buffer(r["width"] / 2, cap_style="round", resolution=8)
+            for r in roads if r["kind"] == "road" and r["layer"] == 0]
+    atree = STRtree(np.array(asph, dtype=object))
+    cut = unary_union([asph[j] for j in sorted(atree.query(raw).tolist())])
+    med = raw.difference(cut)
+    w = float(mc["min_width_m"]) / 2
+    med = med.buffer(-w, join_style="mitre").buffer(w, join_style="mitre")
+    out = [g for g in iter_polys(med) if g.area >= float(mc["min_area_m2"])]
+    out.sort(key=lambda g: (round(g.bounds[0], 3), round(g.bounds[1], 3), round(g.area, 3)))
+    return out
+
+
 def parse_maxspeed(v):
     """OSM maxspeed -> km/h (int) or None. "50" -> 50, "30 mph" -> 48, "MX:urban" / "none" -> None."""
     if not is_set(v):
@@ -963,12 +1042,17 @@ def render_chunk(job):
     marks, bars, rects = g["marks"], g["bars"], g["rects"]
     ip, ic, ia = paths.query(qbox), casing.query(qbox), asph.query(qbox)
     im, ib, ir = marks.query(qbox), bars.query(qbox), rects.query(qbox)
+    medians = g["medians"]
+    imd = medians.query(qbox)
 
     def road_layer(L):
         for i in sorted((i for i in ip if paths.attrs["layer"][i] == L), key=lambda i: paths.attrs["order"][i]):
             P.fill(paths.geoms[i], paths.attrs["vis"][i], paths.attrs["sem"][i])
         for i in sorted((i for i in ic if casing.attrs["layer"][i] == L), key=lambda i: casing.attrs["order"][i]):
             P.fill(casing.geoms[i], casing.attrs["vis"][i], sem_id["sidewalk"])
+        if L == 0:   # medians: over the casings between the carriageways, under the asphalt
+            for i in imd:
+                P.fill(medians.geoms[i], cols["median"], sem_id["median"])
         for i in sorted((i for i in ia if asph.attrs["layer"][i] == L), key=lambda i: asph.attrs["order"][i]):
             P.fill(asph.geoms[i], cols["asphalt"], sem_id["road"])
         for i in ir:
@@ -1229,6 +1313,9 @@ def main():
             p_attr["vis"].append(colors["steps" if steps else "path"])
             p_attr["sem"].append(sem["steps" if steps else "path"])
     paths, casing, asph = Layer(p_geoms, **p_attr), Layer(c_geoms, **c_attr), Layer(a_geoms, **a_attr)
+    mg = build_medians(roads, buildings, cfg)
+    medians = Layer(mg)
+    log(f"medians: {len(mg)} pieces, {sum(g.area for g in mg):.0f} m2")
 
     # ---- waterways + rail
     wl, rl = [], []
@@ -1302,7 +1389,8 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script dir from sys.path
         import pixel_render
         pix = pixel_render.prepare(cfg, args.config, args.kit, ppm, chunk_px, roads,
-                                   dict(buildings=buildings, asph=asph, casing=casing, obstacle=obstacle),
+                                   dict(buildings=buildings, asph=asph, casing=casing, obstacle=obstacle, mask=mask,
+                                        medians=medians),
                                    area_rows, pois, (origin_e, origin_n), scatter_trees, log)
         furn = furn + pix.lamps
         if args.check_props:
@@ -1313,7 +1401,7 @@ def main():
     thumb = 16
     G.update(cfg=cfg, ppm=ppm, sppm=sppm, chunk_m=cm, chunk_px=chunk_px, sem_px=sem_px,
              origin_e=origin_e, origin_n=origin_n, colors=colors, areas=areas, buildings=buildings,
-             paths=paths, casing=casing, asph=asph, marks=marks, bars=bars, rects=rects,
+             paths=paths, casing=casing, asph=asph, marks=marks, bars=bars, rects=rects, medians=medians,
              water_lines=water_lines, rail=rail, trees=trees, mask=mask, out=out, thumb=thumb,
              renderer=renderer, gx0=gx0, gy1=gy1, pix=pix, pixel_render=pix and pixel_render)
     if mask is not None:
@@ -1352,7 +1440,7 @@ def main():
         chunks=sorted([[c, r] for c, r, _ in done]),
         source_sha256=sha,
         counts=dict(buildings=len(buildings), roads=len(roads), pois=len(pois), furniture=len(furn),
-                    trees=int(len(trees[0])), markings=len(marks), crosswalks=len(rects),
+                    trees=int(len(trees[0])), markings=len(marks), crosswalks=len(rects), medians=len(medians),
                     graph_nodes=len(graph["nodes"]), graph_edges=len(graph["edges"])),
         renderer=renderer,
     )

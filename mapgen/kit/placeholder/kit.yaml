@@ -93,6 +93,7 @@ props:
   weight: 2
   min_spacing_px: 10
   solid: true
+  footprint_px: [4, 4]
 - id: bench
   file: props/bench.png
   size_px: [8, 3]
@@ -124,7 +125,8 @@ props:
   where: [sidewalk]
   weight: 2
   min_spacing_px: 24
-  solid: false
+  solid: true
+  footprint_px: [2, 2]
 clothesline:
   pole: props/pole.png
   line_color: '#bfc4c9'

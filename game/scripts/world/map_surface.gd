@@ -7,6 +7,11 @@ extends Node
 ## `window_radius` of it, rebuilt as it moves. The vehicle's own move_and_slide() and crash handling
 ## (bounce, damage, sparks) then treat them like any other wall.
 ##
+## Two runtime toggles (F3 / F4 in debug builds, or set the properties):
+##   medians_solid - the `median` class (strip between divided carriageways) blocks, like solid_classes.
+##   props_solid   - solid street props from props.json (bollards, lamps, benches, bins, planters; pixel-renderer
+##                   builds only) block. Their collision box is the item's `hit` rect, kept out of sem/ on purpose.
+##
 ## Off-road cells (sidewalk, path, grass, ground) scale the vehicle's `speed_mult` (top speed + engine),
 ## sampled at the four corners every physics frame and smoothed so entering grass slows you, not stops you.
 ##
@@ -21,6 +26,21 @@ extends Node
 @export_flags_2d_physics var collision_layer := 1   ## Same layer as the district's walls.
 @export var window_radius := 32.0     ## Solid cells kept around each vehicle (world px).
 @export var rebuild_distance := 6.0   ## Rebuild the window after the vehicle moved this far (world px).
+## The "median" class blocks vehicles (added to / removed from solid_classes at runtime).
+@export var medians_solid := true:
+	set(v):
+		medians_solid = v
+		if is_node_ready():
+			_rebuild_solid_set()
+## Solid props from props.json block vehicles.
+@export var props_solid := true:
+	set(v):
+		props_solid = v
+		if is_node_ready():
+			_rebuild_solid_set()
+## Debug keys (InputMap actions; empty = none). Set up by input_setup.gd.
+@export var toggle_medians_action: StringName = &"debug_medians"
+@export var toggle_props_action: StringName = &"debug_props"
 
 @export_group("Surface speed factors")
 ## Multipliers on top speed and engine force. Drivable classes (road, crosswalk, parking: see
@@ -29,6 +49,7 @@ extends Node
 @export_range(0.1, 1.0) var path_factor := 0.7
 @export_range(0.1, 1.0) var ground_factor := 0.65
 @export_range(0.1, 1.0) var grass_factor := 0.55
+@export_range(0.1, 1.0) var median_factor := 0.55   ## Only felt when medians_solid is off.
 @export var surface_response := 5.0   ## How fast the factor follows the surface (1/s).
 
 var _solid_ids := {}       ## class id -> true
@@ -37,6 +58,9 @@ var _cell_px := 2.0
 var _solid_cache := {}     ## Vector2i cell -> bool
 var _tracked: Array[Dictionary] = []   ## { body, rid, center, extents, factor }
 var _shape_pool: Array[RID] = []
+const PROP_BUCKET := 64.0
+var _prop_buckets := {}    ## Vector2i bucket -> Array[int] (indices into _prop_rects)
+var _prop_rects: Array[Rect2] = []
 
 
 func _ready() -> void:
@@ -50,12 +74,10 @@ func _ready() -> void:
 		return
 	_cell_px = float(map.chunk_px) / map.sem_px
 	var classes: Dictionary = map.manifest["semantic_classes"]
-	for n in solid_classes:
-		if classes.has(n):
-			_solid_ids[int(classes[n])] = true
-		else:
-			push_warning("MapSurface: solid class '%s' not in manifest" % n)
-	var slow := {"sidewalk": sidewalk_factor, "path": path_factor, "ground": ground_factor, "grass": grass_factor}
+	_load_props()
+	_rebuild_solid_set()
+	var slow := {"sidewalk": sidewalk_factor, "path": path_factor, "ground": ground_factor, "grass": grass_factor,
+		"median": median_factor}
 	for n: String in slow:
 		if classes.has(n):
 			_factors[int(classes[n])] = slow[n]
@@ -82,7 +104,75 @@ func untrack(body: CharacterBody2D) -> void:
 
 
 func is_solid(world_pos: Vector2) -> bool:
-	return _solid_ids.has(map.class_at(world_pos))
+	return _solid_ids.has(map.class_at(world_pos)) or prop_at(world_pos)
+
+
+## True if a solid prop's collision box contains the point (and props_solid is on).
+func prop_at(world_pos: Vector2) -> bool:
+	if not props_solid:
+		return false
+	for i: int in _prop_buckets.get(Vector2i((world_pos / PROP_BUCKET).floor()), []):
+		if _prop_rects[i].has_point(world_pos):
+			return true
+	return false
+
+
+## Collision boxes of the solid props (world px). Empty for flat-renderer maps.
+func prop_rects() -> Array[Rect2]:
+	return _prop_rects
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if toggle_medians_action != &"" and InputMap.has_action(toggle_medians_action) \
+			and event.is_action_pressed(toggle_medians_action):
+		medians_solid = not medians_solid
+		print("MapSurface: medians_solid = %s" % medians_solid)
+	elif toggle_props_action != &"" and InputMap.has_action(toggle_props_action) \
+			and event.is_action_pressed(toggle_props_action):
+		props_solid = not props_solid
+		print("MapSurface: props_solid = %s (%d props)" % [props_solid, _prop_rects.size()])
+
+
+## Recompute the solid class ids (solid_classes +/- "median") and force every tracked window to rebuild.
+func _rebuild_solid_set() -> void:
+	if map == null or map.manifest.is_empty():
+		return
+	var classes: Dictionary = map.manifest["semantic_classes"]
+	_solid_ids.clear()
+	for n in solid_classes:
+		if n == "median":
+			continue                       # owned by medians_solid
+		if classes.has(n):
+			_solid_ids[int(classes[n])] = true
+		else:
+			push_warning("MapSurface: solid class '%s' not in manifest" % n)
+	if medians_solid and classes.has("median"):   # older maps have no median class
+		_solid_ids[int(classes["median"])] = true
+	_solid_cache.clear()
+	for t in _tracked:
+		t.center = Vector2.INF
+
+
+func _load_props() -> void:
+	_prop_rects.clear()
+	_prop_buckets.clear()
+	for it: Dictionary in map.props:
+		if not it.get("solid", false) or it.get("surface", "") == "roof":
+			continue
+		var h: Array = it.get("hit", it.get("rect", []))
+		if h.size() != 4:
+			continue
+		var r := Rect2(float(h[0]), float(h[1]), float(h[2]), float(h[3]))
+		var i := _prop_rects.size()
+		_prop_rects.append(r)
+		var b0 := Vector2i((r.position / PROP_BUCKET).floor())
+		var b1 := Vector2i((r.end / PROP_BUCKET).floor())
+		for by in range(b0.y, b1.y + 1):
+			for bx in range(b0.x, b1.x + 1):
+				var k := Vector2i(bx, by)
+				if not _prop_buckets.has(k):
+					_prop_buckets[k] = []
+				_prop_buckets[k].append(i)
 
 
 ## Speed factor of the surface at a point (1.0 on drivable cells).
@@ -163,15 +253,30 @@ func _rebuild(t: Dictionary) -> void:
 		for run: Vector2i in runs:
 			if not open.has(run):
 				open[run] = y
+	if props_solid and not _prop_rects.is_empty():
+		var win := Rect2(c - Vector2.ONE * window_radius, Vector2.ONE * window_radius * 2.0)
+		var b0 := Vector2i((win.position / PROP_BUCKET).floor())
+		var b1 := Vector2i((win.end / PROP_BUCKET).floor())
+		var seen := {}
+		for by in range(b0.y, b1.y + 1):
+			for bx in range(b0.x, b1.x + 1):
+				for i: int in _prop_buckets.get(Vector2i(bx, by), []):
+					if not seen.has(i) and _prop_rects[i].intersects(win):
+						seen[i] = true
+						_add_rect_px(rid, used, _prop_rects[i])
+						used += 1
 
 
 func _add_rect(rid: RID, index: int, cx0: int, cy0: int, cx1: int, cy1: int) -> void:
+	_add_rect_px(rid, index, Rect2(Vector2(cx0, cy0) * _cell_px, Vector2(cx1 - cx0, cy1 - cy0) * _cell_px))
+
+
+func _add_rect_px(rid: RID, index: int, r: Rect2) -> void:
 	if index >= _shape_pool.size():
 		_shape_pool.append(PhysicsServer2D.rectangle_shape_create())
 	var shape := _shape_pool[index]
-	var size := Vector2(cx1 - cx0, cy1 - cy0) * _cell_px
-	PhysicsServer2D.shape_set_data(shape, size * 0.5)
-	PhysicsServer2D.body_add_shape(rid, shape, Transform2D(0.0, Vector2(cx0, cy0) * _cell_px + size * 0.5))
+	PhysicsServer2D.shape_set_data(shape, r.size * 0.5)
+	PhysicsServer2D.body_add_shape(rid, shape, Transform2D(0.0, r.get_center()))
 
 
 func _cell_solid(cell: Vector2i) -> bool:

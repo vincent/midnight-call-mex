@@ -7,6 +7,9 @@
     check_pixel.py mapping  OUT --kit KIT                 sem class vs kit ground/roof colors (debug kit)
     check_pixel.py variants OUT --kit KIT                 every ground variant / roof family is used
     check_pixel.py samples  OUT_DIRS... --names N... --dest DIR   3x3-chunk crops (dense + green) at 2x
+    check_pixel.py props    OUT                          props.json / street lamps vs sem/: none outside the map,
+                                                         no solid footprint on a drivable cell
+    check_pixel.py semdiff  A B [--allow median]         sem/ differs only where B's class is in --allow
 Absolute pixel coordinates: tile (cx, cy) starts at ux = (gx_min + cx) * chunk_px, vy = (cy - gy_max - 1) * chunk_px.
 """
 import argparse
@@ -165,6 +168,8 @@ def cmd_mapping(a):
         "grass": gcols[pc["class_to_ground"]["grass"]],
         "building": set().union(*rcols.values()),
     }
+    if "median" in sem and "median" in pc["class_to_ground"]:
+        want["median"] = gcols[pc["class_to_ground"]["median"]]
     m = manifest(a.OUT)
     cp, ppm = m["chunk_px"], m["px_per_m"]
     oe_px, on_px = round(m["origin_e"] * ppm), round(m["origin_n"] * ppm)
@@ -306,6 +311,99 @@ def cmd_samples(a):
     return 0
 
 
+class SemGrid:
+    """Class id lookup in world px (x right, y down) from an output folder's sem/ chunks. -1 = no chunk."""
+
+    def __init__(self, out):
+        self.out = Path(out)
+        m = manifest(out)
+        self.cp, self.sp = m["chunk_px"], m["semantic_px"]
+        self.cs = self.cp / self.sp                    # world px per sem cell
+        self.ids = m["semantic_classes"]
+        self.chunks = {tuple(c) for c in m["chunks"]}
+        self.cache = {}
+
+    def tile(self, cx, cy):
+        k = (cx, cy)
+        if k not in self.cache:
+            self.cache[k] = (np.asarray(Image.open(self.out / "sem" / f"{cx}_{cy}.png"))
+                             if k in self.chunks else None)
+        return self.cache[k]
+
+    def cell(self, i, j):
+        """Class of sem cell (i, j) (column, row in world cells)."""
+        per = self.sp
+        t = self.tile(i // per, j // per)
+        return -1 if t is None else int(t[j % per, i % per])
+
+    def at(self, x, y):
+        return self.cell(int(np.floor(x / self.cs)), int(np.floor(y / self.cs)))
+
+    def cells_in(self, x, y, w, h):
+        """Classes of the cells whose centre is inside the rect, or of the cell under its centre if none."""
+        cs = self.cs
+        i0, i1 = int(np.ceil(x / cs - 0.5)), int(np.floor((x + w) / cs - 0.5))
+        j0, j1 = int(np.ceil(y / cs - 0.5)), int(np.floor((y + h) / cs - 0.5))
+        if i1 < i0 or j1 < j0:
+            return [self.at(x + w / 2, y + h / 2)]
+        return [self.cell(i, j) for j in range(j0, j1 + 1) for i in range(i0, i1 + 1)]
+
+
+def cmd_props(a):
+    g = SemGrid(a.OUT)
+    out = Path(a.OUT)
+    drivable = {g.ids[k] for k in ("road", "crosswalk", "parking") if k in g.ids}
+    void = g.ids.get("void", 0)
+    items = json.loads((out / "props.json").read_text())["items"]
+    outside, on_drive, n_solid = [], [], 0
+    for it in items:
+        if it["surface"] == "roof":
+            continue
+        x, y, w, h = it["rect"]
+        if any(c in (-1, void) for c in (g.at(x, y), g.at(x + w - 1, y + h - 1), g.at(x + w - 1, y), g.at(x, y + h - 1))):
+            outside.append(it)
+        if it.get("solid"):
+            n_solid += 1
+            hx, hy, hw, hh = it.get("hit") or it["rect"]
+            if any(c in drivable for c in g.cells_in(hx, hy, hw, hh)):
+                on_drive.append(it)
+    furn = json.loads((out / "furniture.json").read_text())["items"]
+    lamps = [f for f in furn if f["kind"] == "street_lamp"]
+    lamp_out = [f for f in lamps if g.at(f["x"], f["y"]) in (-1, void)]
+    print(f"props: {len(items)} items ({n_solid} solid, off roofs); outside the map {len(outside)}; "
+          f"solid footprint on a drivable cell {len(on_drive)}; street lamps outside the map {len(lamp_out)} / {len(lamps)}")
+    for lbl, lst in (("outside", outside), ("on drivable", on_drive)):
+        for it in lst[:10]:
+            print(f"  {lbl}: {it['id']} rect {it['rect']} hit {it.get('hit')} road_class {it.get('road_class')}")
+    # the sem grid is rasterized by PIL (coarser, slightly different edges than the exact placement geometry), so a
+    # sprite exactly at the clearance limit can disagree by one cell: allow a tiny fraction
+    lim = a.tolerance * max(n_solid, 1)
+    return 1 if len(outside) > lim or len(on_drive) > lim or len(lamp_out) > lim else 0
+
+
+def cmd_semdiff(a):
+    A, B = SemGrid(a.A), SemGrid(a.B)
+    allow = {B.ids[n] for n in a.allow.split(",")}
+    keys = sorted(A.chunks | B.chunks)
+    changed = bad = 0
+    bad_pairs = {}
+    for cx, cy in keys:
+        ta, tb = A.tile(cx, cy), B.tile(cx, cy)
+        if ta is None or tb is None:
+            bad += 1
+            continue
+        d = ta != tb
+        changed += int(d.sum())
+        nb = d & ~np.isin(tb, list(allow))
+        if nb.any():
+            bad += int(nb.sum())
+            for va, vb in zip(ta[nb].tolist(), tb[nb].tolist()):
+                bad_pairs[(va, vb)] = bad_pairs.get((va, vb), 0) + 1
+    print(f"semdiff: {len(keys)} chunks, {changed} cells differ, {bad} not explained by B in {sorted(allow)}"
+          + (f"; A->B {sorted(bad_pairs.items(), key=lambda kv: -kv[1])[:10]}" if bad_pairs else ""))
+    return 1 if bad else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -320,6 +418,9 @@ def main():
             p.add_argument("--min", type=float, default=0.97)
     p = sp.add_parser("samples"); p.add_argument("OUTS", nargs="+"); p.add_argument("--names", nargs="+", required=True)
     p.add_argument("--dest", required=True)
+    p = sp.add_parser("props"); p.add_argument("OUT")
+    p.add_argument("--tolerance", type=float, default=0.001, help="allowed fraction of failures (sem raster noise)")
+    p = sp.add_parser("semdiff"); p.add_argument("A"); p.add_argument("B"); p.add_argument("--allow", default="median")
     a = ap.parse_args()
     sys.exit(globals()[f"cmd_{a.cmd}"](a))
 

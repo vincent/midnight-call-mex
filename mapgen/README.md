@@ -124,9 +124,42 @@ World coordinates: x right, y down, 1 unit = 1 pixel. Chunk `COL_ROW` covers
 
 ### Semantic classes (ids are stable; change them only in `style.yaml`)
 
-`0 void, 1 ground, 2 grass, 3 water, 4 sidewalk, 5 road, 6 building, 7 path, 8 parking, 9 crosswalk, 10 tree, 11 steps`
+`0 void, 1 ground, 2 grass, 3 water, 4 sidewalk, 5 road, 6 building, 7 path, 8 parking, 9 crosswalk, 10 tree, 11 steps, 12 median`
 
-Typical use: `road/crosswalk/parking` = drivable, `building/water/tree` = solid, `sidewalk/grass/ground` = slow or off-road.
+Typical use: `road/crosswalk/parking` = drivable, `building/water/tree` = solid, `sidewalk/grass/ground` = slow or off-road,
+`median` = solid or slow, decided by the game (see "Collision toggles" below).
+
+## Medians
+
+A divided road is mapped in OSM as two oneway ways side by side, running in opposite directions. The strip between them
+becomes class `median` (12) in `sem/` and is drawn in `colors.median` (flat) or the kit's grass with a curb edge (pixel).
+Config: `medians:` in `style.yaml`.
+
+- Candidates: drivable, oneway, layer 0, class in `medians.classes` (motorway .. tertiary).
+- Each candidate is sampled every `step_m`; each sample is projected onto every nearby candidate. A sample pairs up
+  when the other way runs within `angle_tol_deg` of the opposite direction, the link is roughly perpendicular, and the
+  asphalt gap is in `(0, max_gap_m]`. Consecutive paired samples give quads; **quads touching a building are dropped**
+  (two oneway streets a block apart are not a divided road).
+- The union of the quads minus all layer-0 asphalt, opened by `min_width_m`, minus pieces under `min_area_m2`, is
+  the median. Cross streets and U-turn links cut it, because they are asphalt.
+- Drawn after the sidewalk casings and before the asphalt, so it replaces the casings between the carriageways;
+  crosswalks stay on top. `sem/` is still identical for both renderers.
+- Tlalpan: 104 pieces, ~10 ha, along the divided arterials (Periferico, Insurgentes, Tlalpan, ...).
+- Not detected: medians of roads mapped as a single two-way way (no geometry to find them from).
+
+## Collision toggles (game)
+
+`game/scripts/world/map_surface.gd` (`MapSurface`) decides what blocks a vehicle. Two runtime toggles, also on F3 / F4
+(`debug_medians`, `debug_props`):
+
+- `medians_solid` (default on): the `median` class is solid. When off, medians slow the car like grass
+  (`median_factor`).
+- `props_solid` (default on): solid street props block. Their boxes come from `props.json` (`hit`), not from `sem/`:
+  props exist only in pixel builds and depend on the kit, and `sem/` must stay identical for both renderers. Flat
+  builds have no props, so nothing extra blocks. Roof props never block.
+
+Changing a toggle rebuilds the collision windows on the next physics frame. `is_solid()` follows both toggles.
+`tests/test_map_toggles.gd` checks both with a physics probe.
 
 ## What gets drawn
 
@@ -196,6 +229,7 @@ and draws `roads_debug.png` (edges by class over the preview, arrowheads on onew
 `godot/map_streamer.gd`: streams chunks around a target node, answers `class_at(world_pos)` /
 `is_drivable(world_pos)` from the semantic grid, and exposes `pois_near()` / `nearest_poi()`.
 `utm_to_world(e, n)` applies `manifest.frame` (rotation about the pivot) before the origin offset.
+`props` holds the `props.json` items when the manifest has `props_path` (pixel builds), else it is empty.
 
 `godot/road_graph.gd` (`RoadGraph`, a Node2D) loads `res://map/roads.json`:
 
@@ -236,8 +270,19 @@ python3 build_map.py in.zip --out out/px --renderer pixel --kit mapgen/kit/debug
 - **sem/ is identical for both renderers.** Collision never depends on the art. Procedural tree discs are still in
   sem/ (as `tree`) even though pixel mode draws kit vegetation instead.
 - Extra outputs in pixel mode: `props.json` (every placed sprite), street lamps appended to `furniture.json`
-  (`street_lamp`), manifest keys `kit` (path + sha256 of kit.yaml), `halo_px`, `counts.props`.
-- `--check-props` re-verifies the placement list geometrically and writes `props_check.json` (incl. lamps per km).
+  (`street_lamp`), manifest keys `kit` (path + sha256 of kit.yaml), `halo_px`, `counts.props`, `props_path`.
+- `props.json` items: `id, kind, surface, x, y, rect [x, y, w, h], solid, sprite, variant, bbox_m`, plus `hit [x, y, w, h]`
+  on solid items (the kit's `footprint_px` centred on the anchor, else the whole rect), `road_class` on lamps, `poles`
+  on clotheslines, `poi_id` on stalls. World px.
+- Placement rules: every sprite lies fully inside the extract outline; a solid sprite's footprint stays
+  `pixel.props.solid_clearance_px` (2 px = one sem cell) away from any asphalt, so a blocking box never pokes into a
+  lane. Lamps are anchored at the pole base on the sidewalk centre line (the head overhangs). Medians get the
+  `where: median` sprites (`median_per_100m2`).
+- `--check-props` re-verifies the placement list geometrically and writes `props_check.json` (incl. lamps per km,
+  `outside_map`, `solid_near_road`).
+- `check_pixel.py props OUT` checks `props.json` against `sem/` (nothing outside the map, no solid box on a drivable
+  cell; 0.1 % tolerance for the PIL-rasterized grid). `check_pixel.py semdiff A B` lists sem changes not explained
+  by a class (default `median`).
 
 ### The chunk-independence rule
 
@@ -256,8 +301,10 @@ and make adding a chunk change its neighbours. Verified by rendering chunk_px 51
 
 ### Known limits
 
-- No medians are detected, so no median props (kit `where: median` is unused).
 - Water has no kit ground: water, rail (and steps -> sidewalk) use flat colors from `style.yaml` (`fallback_ground`).
 - Clotheslines are axis-aligned only (rotating the map frame with `map_frame` makes more roofs fit).
 - Tree discs outside parks (and the sem tree discs) are not drawn in pixel mode; only `trees: true` areas get kit vegetation.
-- Props are visual only: `solid` sprites do not (yet) write into sem/.
+- Solid props are not in sem/ (by design, see "Collision toggles"); anything reading only sem/ (e.g. traffic, which
+  `MapSurface` does not track) ignores them.
+- The clearance rule thins out solid props on 2 m sidewalks (Tlalpan: planters 194, benches 88). Raise
+  `sidewalk_per_100m_of_road` or shrink kit footprints to compensate.

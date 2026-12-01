@@ -410,17 +410,17 @@ def palm(rng) -> np.ndarray:
 
 # (kind, id, files, size, anchor, where, weight, min_spacing, solid, extra)
 PROPS = [
-    # id           size     anchor  where        weight spacing solid
+    # id           size     anchor  where        weight spacing solid [footprint_px]
     ("water_tank", (8, 8), (4, 4), ["roof"], 3, 14, False),
     ("dish", (4, 4), (2, 2), ["roof"], 3, 6, False),
     ("ac_unit", (4, 3), (2, 1), ["roof"], 4, 6, False),
     ("crate_stack", (5, 4), (2, 2), ["roof"], 2, 8, False),
     ("skylight", (6, 6), (3, 3), ["roof"], 2, 10, False),
-    ("planter", (6, 6), (3, 3), ["sidewalk"], 2, 10, True),
+    ("planter", (6, 6), (3, 3), ["sidewalk"], 2, 10, True, (4, 4)),   # the pot; leaves overhang
     ("bench", (8, 3), (4, 1), ["sidewalk"], 1, 12, True),
     ("bollard", (2, 2), (1, 1), ["sidewalk"], 2, 6, True),
     ("trash_bin", (3, 3), (1, 1), ["sidewalk"], 2, 8, True),
-    ("lamp", (6, 6), (1, 5), ["sidewalk"], 2, 24, False),
+    ("lamp", (6, 6), (1, 5), ["sidewalk"], 2, 24, True, (2, 2)),   # only the pole base blocks
 ]
 VEGETATION = [
     # id      size        anchor     where                          weight spacing variants
@@ -585,12 +585,14 @@ def write_kit(out: Path, kind: str, seed: int, A: dict) -> None:
         return save(rel, a, False)
 
     doc["props"] = []
-    for pid, size, anchor, where, weight, spacing, solid in PROPS:
+    for pid, size, anchor, where, weight, spacing, solid, *fp in PROPS:
         a = A["props"][pid][0]
         assert a.shape == (size[1], size[0]), pid
         doc["props"].append({"id": pid, "file": sprite(f"props/{pid}.png", a, "props", 0, anchor),
                              "size_px": list(size), "anchor": list(anchor), "where": where, "weight": weight,
                              "min_spacing_px": spacing, "solid": solid})
+        if fp:
+            doc["props"][-1]["footprint_px"] = list(fp[0])
 
     if I is None:
         cl = {"line_color": H(7), "hang_colors": [H(30), H(31), H(26)]}

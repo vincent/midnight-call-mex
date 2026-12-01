@@ -63,7 +63,10 @@ props:                         # RGBA sprites, alpha strictly 0 or 255
     where: [roof]                  # roof | sidewalk | park | median | ground | road_edge
     weight: 3                      # relative pick frequency within a surface (> 0)
     min_spacing_px: 14             # to any other prop on the same surface; must be >= max(size_px)/2
-    solid: false                   # blocks movement
+    solid: false                   # blocks movement (in the game, via props.json; toggle MapSurface.props_solid)
+    # footprint_px: [2, 2]         # optional, solid sprites only: collision box (w, h) centred on the anchor, e.g.
+                                   # a lamp's pole base or a planter's pot. Default: the whole sprite rectangle.
+                                   # Kept `pixel.props.solid_clearance_px` away from asphalt when placed.
 clothesline: {pole: props/pole.png, line_color: "#..", hang_colors: ["#..", ...], span_m: [4, 10]}
   # optional pole_size_px, default [2, 2]
 vegetation:                    # same fields as props; `solid` optional (default false)

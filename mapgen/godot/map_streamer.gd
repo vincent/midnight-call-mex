@@ -1,8 +1,8 @@
 ## map_streamer.gd - streams the generated map chunks around a target (Godot 4.x).
 ##
 ## Setup:
-##   1. Copy the pipeline output folder (manifest.json, tiles/, sem/, pois.json, furniture.json)
-##      to res://map/  (or user://map/ - see map_dir).
+##   1. Copy the pipeline output folder (manifest.json, tiles/, sem/, pois.json, furniture.json, and props.json
+##      for a pixel-renderer build) to res://map/  (or user://map/ - see map_dir).
 ##   2. Add a Node2D with this script to your scene; set `target` to your car / camera.
 ##   3. In the tile PNG import settings use Filter = Nearest, Mipmaps = off, Compress = Lossless.
 ##
@@ -19,6 +19,7 @@ extends Node2D
 var manifest: Dictionary = {}
 var pois: Array = []
 var furniture: Array = []
+var props: Array = []               ## props.json items (pixel-renderer builds only; empty otherwise)
 var chunk_px: int
 var sem_px: int
 var px_per_m: float
@@ -41,6 +42,8 @@ func _ready() -> void:
 		_existing["%d_%d" % [c[0], c[1]]] = true
 	pois = _read_json(map_dir.path_join("pois.json")).get("pois", [])
 	furniture = _read_json(map_dir.path_join("furniture.json")).get("items", [])
+	if manifest.has("props_path"):
+		props = _read_json(map_dir.path_join(String(manifest["props_path"]))).get("items", [])
 
 
 func _process(_dt: float) -> void:

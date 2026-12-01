@@ -12,6 +12,8 @@ func _ready() -> void:
 	# Debug / prototype only
 	_add("debug_toggle", [_key(KEY_F1)])
 	_add("debug_roads", [_key(KEY_F2)])
+	_add("debug_medians", [_key(KEY_F3)])   # MapSurface.medians_solid
+	_add("debug_props", [_key(KEY_F4)])     # MapSurface.props_solid
 	_add("reset_car", [_key(KEY_R), _button(JOY_BUTTON_BACK)])
 	_add("quit", [_key(KEY_ESCAPE)])
 

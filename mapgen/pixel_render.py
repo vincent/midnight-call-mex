@@ -201,7 +201,8 @@ def prepare(cfg, cfg_path, cli_kit, ppm, chunk_px, roads, layers, area_rows, poi
     c2g = pc["class_to_ground"]
     s2g = pc.get("surface_to_ground") or {}
     road_grounds = [c2g["road"]] + sorted(set(s2g.values()) - {c2g["road"]})
-    names = ["ground", "grass", "water", "sidewalk", "building", "path", "parking", "crosswalk", "steps", "rail"]
+    names = ["ground", "grass", "water", "sidewalk", "building", "path", "parking", "crosswalk", "steps", "rail",
+             "median"]
     names += [f"road:{g}" for g in road_grounds]
     P.names = names
     P.cid = {n: i for i, n in enumerate(names)}
@@ -234,10 +235,13 @@ def prepare(cfg, cfg_path, cli_kit, ppm, chunk_px, roads, layers, area_rows, poi
     P.class_ground = cls_ground
 
     # edges: lookup tables over class ids. Key "A|B": B raised, A lower; anything with "building" is applied
-    # after the roofs, with the building raised.
+    # after the roofs, with the building raised. `edge_alias` lets a class use another one's edges (median: the
+    # road|sidewalk curb) without a kit change.
+    alias = pc.get("edge_alias") or {}
+
     def names_of(n):
         base = "road" if n.startswith("road:") else n
-        return {base, cls_ground.get(n, base)}
+        return {base, cls_ground.get(n, base)} | ({alias[base]} if base in alias else set())
 
     def table(side, other):
         if side == "any":
@@ -350,6 +354,20 @@ def _rect_box(rect, ppm):
     return box(x0 / ppm, -v1 / ppm, x1 / ppm, -v0 / ppm)
 
 
+def footprint_rect(sp, ax, av):
+    """Collision rectangle of a sprite anchored at (ax, av): `footprint_px` centred on the anchor, or the whole
+    sprite rectangle. Absolute px, [x0, x1) x [v0, v1)."""
+    if getattr(sp, "footprint_px", None):
+        fw, fh = sp.footprint_px
+        return (ax - fw // 2, av - fh // 2, ax - fw // 2 + fw, av - fh // 2 + fh)
+    tlx, tlv = ax - sp.anchor[0], av - sp.anchor[1]
+    return (tlx, tlv, tlx + sp.size_px[0], tlv + sp.size_px[1])
+
+
+def _grow(rect, d):
+    return (rect[0] - d, rect[1] - d, rect[2] + d, rect[3] + d)
+
+
 def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
     kit, pc = P.kit, cfg["pixel"]["props"]
     seed = P.seed
@@ -358,6 +376,23 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
     out = []                       # placements, in placement order
     lamps_world = []
     origin_e, origin_n = origin
+    mask = layers.get("mask")      # extract outline: no sprite may stick out of the map
+    if mask is not None:
+        shapely.prepare(mask)
+
+    def in_map(rect):
+        return mask is None or mask.contains(_rect_box(rect, ppm))
+
+    # solid sprites keep their footprint this far from any asphalt (every layer): the sem grid is coarser than the
+    # art, and a blocking box poking into a lane would catch cars driving along the curb
+    clear_px = int(pc["solid_clearance_px"])
+    asph_all = layers["asph"]
+
+    def clear_of_roads(sp, ax, av):
+        if not sp.solid or asph_all.tree is None:
+            return True
+        return not len(asph_all.tree.query(_rect_box(_grow(footprint_rect(sp, ax, av), clear_px), ppm),
+                                           predicate="intersects"))
 
     def anchor_px(x, y):
         return int(math.floor(x * ppm)), -int(math.floor(y * ppm)) - 1
@@ -379,6 +414,7 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
         it = dict(prop_id=prop_id or sp.id, kind=sp.kind, surface=surface, x_m=(ax + 0.5) / ppm,
                   y_m=-(av + 0.5) / ppm, sprite_file=sp.files[variant].as_posix(), bbox_m=list(bx.bounds),
                   variant=variant, solid=bool(sp.solid), rank=rank, anchor_px=(ax, av), rect_px=rect, ops=ops,
+                  hit_px=footprint_rect(sp, ax, av) if sp.solid else None,
                   ref=ref, spacing=sp.min_spacing_px, group=group)
         out.append(it)
         placer.add(rect, (ax, av), sp.min_spacing_px, group)
@@ -386,13 +422,15 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
 
     def try_place(sp, ax, av, surface_geom, group, fit="rect", trunk=0):
         rect = rect_at(sp, ax, av)
-        if not placer.free(rect, (ax, av), sp.min_spacing_px, group):
+        if not in_map(rect) or not placer.free(rect, (ax, av), sp.min_spacing_px, group):
             return False
         if fit == "rect":
             fr = rect
+        elif fit == "footprint":                # e.g. lamps: the pole base is on the surface, the head overhangs
+            fr = footprint_rect(sp, ax, av)
         else:                                   # vegetation: the trunk must be on the surface
             fr = (ax - trunk, av - trunk, ax + trunk + 1, av + trunk + 1)
-        return surface_geom.contains(_rect_box(fr, ppm))
+        return surface_geom.contains(_rect_box(fr, ppm)) and clear_of_roads(sp, ax, av)
 
     # ---------------- roofs (+ clotheslines)
     B = layers["buildings"]
@@ -438,7 +476,7 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
             else:
                 full = (min(r1[0], ax), r1[1], max(r1[2], ax + 2), r2[3])
             fa = (ax, av)
-            if not placer.free(full, fa, 0, ("cl", i)) or not er.contains(_rect_box(full, ppm)):
+            if not in_map(full) or not placer.free(full, fa, 0, ("cl", i)) or not er.contains(_rect_box(full, ppm)):
                 continue
             ops = []
             if horiz:
@@ -513,9 +551,9 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
         off = r["width"] / 2 + sw / 2
         for k in range(int(L // spacing)):
             x, y = along(line, (k + 0.5) * spacing, 1 if k % 2 == 0 else -1, off)
-            ax, av = centered(lamp, x, y)
-            if try_place(lamp, ax, av, st, "sidewalk"):
-                it = record(lamp, "sidewalk", "sidewalk", 0, ax, av, 0, ("strip", si), prop_id="street_lamp")
+            ax, av = anchor_px(x, y)            # the anchor is the pole base, on the sidewalk centre line
+            if try_place(lamp, ax, av, st, "sidewalk", "footprint"):
+                it = record(lamp, "sidewalk", "sidewalk", 0, ax, av, 0, ("foot", si), prop_id="street_lamp")
                 it["road_class"] = r["cls"]
                 lamps_world.append(dict(kind="street_lamp", x=round((ax + 0.5) - origin_e * ppm, 1),
                                         y=round(origin_n * ppm - (-(av + 0.5)), 1)))
@@ -599,13 +637,34 @@ def place_props(P, cfg, ppm, roads, layers, area_rows, pois, origin, scatter):
                 continue
             record(sp, "park", "park", 3, ax, av, var, ("park", k))
 
+    # ---------------- medians (vegetation + props allowed on `median`; the trunk / footprint must be on it)
+    med_sprites = kit.sprites_for("median")
+    M = layers.get("medians")
+    if med_sprites and M is not None:
+        for k in range(len(M)):
+            g = M.geoms[k]
+            shapely.prepare(g)
+            rng = np.random.default_rng(zlib.crc32(f"{seed}:median:{k}:{g.area:.3f}".encode()))
+            n = int(g.area / 100.0 * pc["median_per_100m2"] + rng.random())
+            minx, miny, maxx, maxy = g.bounds
+            for _ in range(n):
+                sp = _weighted(rng, med_sprites)
+                var = int(rng.integers(len(sp.files)))
+                veg = sp.kind == "vegetation"
+                for _t in range(tries):
+                    ax, av = anchor_px(rng.uniform(minx, maxx), rng.uniform(miny, maxy))
+                    if try_place(sp, ax, av, g, "median", "trunk" if veg else "rect", trunk):
+                        record(sp, "median", "median", 3 if veg else 0, ax, av, var, ("trunk_med" if veg else "med", k))
+                        break
+
     # ---------------- index: global draw order, STRtree on sprite bounding boxes
     order = sorted(range(len(out)), key=lambda j: (out[j]["rank"], out[j]["anchor_px"][1], out[j]["anchor_px"][0], j))
     P.placements = [out[j] for j in order]
     P.prop_tree = STRtree(np.array([box(*it["bbox_m"]) for it in P.placements], dtype=object)) if out else None
     P.lamps = lamps_world
     P.surfaces = dict(roof_margin=margin, buildings=B, park=[r[1] for r in area_rows if r[4]], obstacle=obstacle,
-                      trunk=trunk, roads=roads, strip_road=[ri for ri, _, _ in strips])
+                      trunk=trunk, roads=roads, strip_road=[ri for ri, _, _ in strips], mask=mask, medians=M,
+                      asph=asph_all, clear_px=clear_px)
     counts = {}
     for it in out:
         counts[it["prop_id"]] = counts.get(it["prop_id"], 0) + 1
@@ -619,7 +678,7 @@ def verify_placements(P, ppm):
     B = S["buildings"]
     rects = [it["rect_px"] for it in P.placements]
     boxes = np.array([_rect_box(r, ppm) for r in rects], dtype=object)
-    bad_surface, overlaps = [], []
+    bad_surface, overlaps, outside_map, near_road = [], [], [], []
     eroded = {}
     for j, it in enumerate(P.placements):
         kind, k = it["ref"]
@@ -634,10 +693,23 @@ def verify_placements(P, ppm):
             ax, av = it["anchor_px"]
             t = S["trunk"]
             ok = P.strips[k].contains(_rect_box((ax - t, av - t, ax + t + 1, av + t + 1), ppm))
+        elif kind == "foot":
+            ok = P.strips[k].contains(_rect_box(it["hit_px"], ppm))
+        elif kind == "med":
+            ok = S["medians"].geoms[k].contains(boxes[j])
+        elif kind == "trunk_med":
+            ax, av = it["anchor_px"]
+            t = S["trunk"]
+            ok = S["medians"].geoms[k].contains(_rect_box((ax - t, av - t, ax + t + 1, av + t + 1), ppm))
         else:   # park: inside the area, clear of roads and buildings
             ok = S["park"][k].contains(boxes[j]) and not len(S["obstacle"].tree.query(boxes[j], predicate="intersects"))
         if not ok:
             bad_surface.append(dict(i=j, id=it["prop_id"], ref=list(it["ref"]), rect=list(r)))
+        if S["mask"] is not None and not S["mask"].contains(boxes[j]):
+            outside_map.append(dict(i=j, id=it["prop_id"], rect=list(r)))
+        if it.get("hit_px") is not None and S["asph"].tree is not None and len(S["asph"].tree.query(
+                _rect_box(_grow(it["hit_px"], S["clear_px"]), ppm), predicate="intersects")):
+            near_road.append(dict(i=j, id=it["prop_id"], hit=list(it["hit_px"])))
     if len(boxes):
         a, b = STRtree(boxes).query(boxes, predicate="intersects")
         for x, y in zip(a.tolist(), b.tolist()):
@@ -660,8 +732,10 @@ def verify_placements(P, ppm):
                       per_km=round(lamps.get(c, 0) / km[c], 2) if km.get(c) else None) for c in sorted(km)}
     n_cl = sum(1 for it in P.placements if "poles_px" in it)
     return dict(summary=dict(placements=len(P.placements), outside_surface=len(bad_surface), overlaps=len(overlaps),
-                             clotheslines=n_cl, clotheslines_not_axis_aligned=len(not_axis)),
-                lamps_per_km=per_km, outside_surface=bad_surface[:50], overlaps=overlaps[:50])
+                             clotheslines=n_cl, clotheslines_not_axis_aligned=len(not_axis),
+                             outside_map=len(outside_map), solid_near_road=len(near_road)),
+                lamps_per_km=per_km, outside_surface=bad_surface[:50], overlaps=overlaps[:50],
+                outside_map=outside_map[:50], solid_near_road=near_road[:50])
 
 
 def props_json(P, origin, ppm):
@@ -674,6 +748,9 @@ def props_json(P, origin, ppm):
                  x=round(it["x_m"] * ppm - oe * ppm, 1), y=round(on * ppm - it["y_m"] * ppm, 1),
                  rect=[int(x0 - round(oe * ppm)), int(v0 + round(on * ppm)), int(x1 - x0), int(v1 - v0)],
                  solid=it["solid"], sprite=it["sprite_file"], variant=it["variant"], bbox_m=it["bbox_m"])
+        if it.get("hit_px") is not None:
+            h0, g0, h1, g1 = it["hit_px"]
+            d["hit"] = [int(h0 - round(oe * ppm)), int(g0 + round(on * ppm)), int(h1 - h0), int(g1 - g0)]
         if "poles_px" in it:
             d["poles"] = [[int(a - round(oe * ppm)), int(b + round(on * ppm))] for a, b in it["poles_px"]]
         for k in ("road_class", "poi_id"):
@@ -739,6 +816,8 @@ def render(g, cx, cy):
                                                  for k in i], np.uint8))
         i = sorted((i for i in ic if casing.attrs["layer"][i] == L), key=lambda i: casing.attrs["order"][i])
         fill(casing, np.array(i, int), C["sidewalk"])
+        if L == 0:      # medians: over the casings, under the asphalt (same order as build_map.render_chunk)
+            fill(g["medians"], g["medians"].query(win), C["median"])
         i = sorted((i for i in iq if asph.attrs["layer"][i] == L), key=lambda i: asph.attrs["order"][i])
         fill(asph, np.array(i, int), np.array([P.surface_cid.get(asph.attrs["surface"][k], P.default_road_cid)
                                                 for k in i], np.uint8))

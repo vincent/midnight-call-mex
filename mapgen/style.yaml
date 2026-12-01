@@ -40,6 +40,7 @@ colors:
   mark_white:    "#d8d8d0"
   mark_yellow:   "#d9b53a"
   crosswalk:     "#e2e2da"
+  median:        "#4a5a45"
   tree:          "#23401f"
   building_edge_darken: 0.55   # outline = roof color * this
 
@@ -113,6 +114,20 @@ crosswalk:
   bar_pitch: 1.1                # across the road
   edge_margin: 0.4
 
+# ---------------------------------------------------------------- medians
+# A divided road is mapped as two oneway ways running in opposite directions side by side. The strip between
+# them (minus all asphalt) becomes class `median` in sem/ and in the tiles. Pairs with a building in between are
+# rejected (two oneway streets a block apart are not a divided road). In the game, whether medians block is a
+# runtime toggle (MapSurface.medians_solid).
+medians:
+  enabled: true
+  classes: [motorway, trunk, primary, secondary, tertiary]   # both carriageways must be one of these
+  step_m: 2.0             # sampling step along each carriageway
+  max_gap_m: 25           # max distance between the two asphalt edges
+  angle_tol_deg: 20       # carriageways must run within this of opposite directions
+  min_width_m: 1.0        # narrower parts are dropped (morphological opening)
+  min_area_m2: 8          # smaller pieces are dropped
+
 # ---------------------------------------------------------------- road graph (roads.json)
 graph:
   node_merge_distance: 0.6     # road ends closer than this (m) are one node; an end this close to the middle
@@ -167,6 +182,7 @@ semantic:
   crosswalk: 9
   tree: 10
   steps: 11
+  median: 12             # strip between the two carriageways of a divided road (see medians:)
 
 # ---------------------------------------------------------------- POIs
 # category -> list of "key=value" (or "key=*"). First match wins.
@@ -232,6 +248,8 @@ pixel:
     parking: parking
     path: dirt
     crosswalk: asphalt
+    median: grass
+  edge_alias: {median: sidewalk}   # median gets the kit's sidewalk edges (curb against road, rim against ground)
   fallback_ground: {water: water, steps: sidewalk, rail: rail}   # classes the kit has no ground for: a kit
                                  # ground name, else a key of `colors:` above (flat color, e.g. water, rail)
   markings_to_kit: {mark_white: dash_white, mark_yellow: solid_yellow, crosswalk: crosswalk}
@@ -241,6 +259,8 @@ pixel:
     sidewalk_per_100m_of_road: 2.0
     sidewalk_trees_per_100m_of_road: 0.4
     trunk_radius_px: 2           # vegetation: only the trunk (anchor +- this) must be on its surface; canopy may overhang
+    median_per_100m2: 1.0        # vegetation/props with `where: median`, per 100 m2 of median
+    solid_clearance_px: 2        # solid sprites: footprint (kit footprint_px) kept this far from any asphalt (>= 1 sem cell)
     lamp_prop: lamp              # kit prop id used for street lamps
     lamp_spacing_m: 30
     lamp_classes: [primary, secondary, tertiary, residential]

@@ -123,6 +123,8 @@ class Sprite:
     min_spacing_px: int
     solid: bool
     poi_categories: tuple[str, ...] = ()            # stalls only
+    footprint_px: tuple[int, int] | None = None     # solid sprites: collision box (w, h) centred on the anchor;
+                                                    # None = the whole sprite rectangle
     images: tuple[Image.Image, ...] = field(default=(), repr=False, compare=False)   # RGBA
 
 
@@ -384,6 +386,11 @@ def _sprite(v: _V, node: Any, where: str, kind: str, req: tuple[str, ...], opt: 
     solid = m.get("solid", False)
     if not isinstance(solid, bool):
         v.err(f"{where}.solid", f"expected true/false, got {solid!r}")
+    footprint = v.pair(m.get("footprint_px"), f"{where}.footprint_px", lo=1) if "footprint_px" in m else None
+    if footprint and size and (footprint[0] > size[0] or footprint[1] > size[1]):
+        v.err(f"{where}.footprint_px", f"{list(footprint)} is larger than the sprite {list(size)}")
+    if footprint and solid is not True:
+        v.err(f"{where}.footprint_px", "only meaningful on a solid sprite (solid: true)")
     cats = ()
     if "poi_categories" in m:
         cats = v.str_list(m["poi_categories"], f"{where}.poi_categories", POI_CATEGORIES) or ()
@@ -395,7 +402,8 @@ def _sprite(v: _V, node: Any, where: str, kind: str, req: tuple[str, ...], opt: 
     if spacing is None:
         spacing = max(size)
     return Sprite(kind=kind, id=sid, files=fl[0], size_px=size, anchor=anchor, where=places, weight=weight,
-                  min_spacing_px=spacing, solid=bool(solid), poi_categories=tuple(cats), images=fl[1])
+                  min_spacing_px=spacing, solid=bool(solid), poi_categories=tuple(cats), images=fl[1],
+                  footprint_px=tuple(footprint) if footprint else None)
 
 
 def _unique_ids(v: _V, items: list, where: str) -> None:
@@ -534,12 +542,12 @@ def validate_kit(path: str | Path) -> tuple[Kit | None, list[str]]:
         _require(v, {s.id for s in out}, required_ids, key)
         return out
 
-    props = sprite_list("props", ("id", "size_px", "anchor", "where", "weight", "min_spacing_px", "solid"), (),
-                        REQUIRED_PROPS)
+    props = sprite_list("props", ("id", "size_px", "anchor", "where", "weight", "min_spacing_px", "solid"),
+                        ("footprint_px",), REQUIRED_PROPS)
     vegetation = sprite_list("vegetation", ("id", "size_px", "anchor", "where", "weight", "min_spacing_px"),
-                             ("solid",), REQUIRED_VEGETATION)
+                             ("solid", "footprint_px"), REQUIRED_VEGETATION)
     stalls = sprite_list("stalls", ("id", "size_px", "anchor", "where", "poi_categories"),
-                         ("weight", "min_spacing_px", "solid"), REQUIRED_STALLS)
+                         ("weight", "min_spacing_px", "solid", "footprint_px"), REQUIRED_STALLS)
 
     # clothesline
     clothesline = None
