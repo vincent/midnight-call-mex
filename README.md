@@ -20,7 +20,7 @@ Night-shift private ambulance survival in pixel-art Mexico City.
 | Brake / reverse | S / ↓ | LT or B |
 | Steer | A D / ← → | Left stick / D-pad |
 | Drift | Brake + steer at speed | LT + stick |
-| Siren | Space | X |
+| Siren / CPR compression | Space | X |
 | Reset car | R | Back |
 | Debug overlay | F1 | |
 | Quit | Esc | |
@@ -40,6 +40,9 @@ cd game
 godot --headless -- --autodrive --quit-after=7200
 # Ramming test: push a parked car, report crash events, jitter, spin, camera shake
 godot --headless -- --scenario=ram --quit-after=360
+# Call loop: teleports to each objective; "call" = perfect CPR, "call-bad" = random mashing
+godot --headless -- --scenario=call --quit-after=3600
+godot --headless -- --scenario=call-bad --quit-after=3000
 # Screenshot (needs a display)
 godot -- --autodrive --screenshot=/tmp/shot.png --screenshot-frame=170 --quit-after=175
 ```

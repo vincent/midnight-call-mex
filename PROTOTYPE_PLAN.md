@@ -38,8 +38,9 @@ Real CDMX map, final art, voices, crew, the three reputations, favors, hospitals
 | Milestone | Status |
 |---|---|
 | M0 — Setup | ✅ Done (Godot 4.7.2, input map in code, 480×270 pixel-perfect) |
-| M1 — Driving feel | 🟡 Built, **needs hands-on playtest and tuning** |
-| M2–M5 | Not started |
+| M1 — Driving feel | ✅ Playtested: driving approved; crash jitter and light cones fixed |
+| M2 — Call loop | 🟡 Built and tested automatically, **needs hands-on playtest** |
+| M3–M5 | Not started |
 
 M1 implementation notes:
 - District is generated in code (`scripts/world/district.gd`): 6×6 blocks, avenue, plaza with fountain, alleys.
@@ -48,6 +49,14 @@ M1 implementation notes:
 - Traffic: 28 cars (regular, pink-and-white taxis, microbuses) on a road graph; they stop when blocked, honk, then nudge forward; when blocked by the ambulance they overtake via the opposite lane. Siren: 70 % pull over, 20 % freeze, 10 % ignore (microbuses yield half as often).
 - Collisions: sparks, screen shake, procedural bump sound, damage → up to −50 % engine power, visible dents.
 - Sounds are synthesized placeholders (engine, siren wail, horn, bump).
+
+M2 implementation notes:
+- Calls are auto-accepted (keeps 4 inputs; choosing between calls can come later). Dispatch radio in Spanish + English subtitle, real Centro street names, 12 situations in `data/calls.json`.
+- Navigation: edge-of-screen arrow with distance, minimap, pulsing stop marker with the patient and a waving relative.
+- Stop inside the marker (< 15 km/h) → CPR rhythm mini-game (world paused): 16 compressions at 110 bpm, Space / X / click / tap. Off-beat presses cost points. Accuracy < 35 % = patient lost; otherwise health 25–100, critical under 60.
+- Transport: health drains (faster if critical) and drops on hard crashes. Pay =  base +  per health point + up to  speed bonus.
+- Calls expire if you take too long (another unit takes it). One hospital, "Hospital General del Centro", with a marked ambulance bay.
+- The shift clock (22:00 → 06:00 over 10 min) pauses during the mini-game.
 
 ## Milestones
 

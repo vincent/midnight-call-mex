@@ -45,6 +45,32 @@ var cam_smoothing := 5.0
 var shake_per_impact := 0.04
 var shake_max := 4.0
 
+# --- Shift and calls (M2) -------------------------------------------------
+var shift_length := 600.0             ## Real seconds for a full 22:00 → 06:00 shift.
+var first_call_delay := 3.0
+var call_gap_min := 6.0               ## Seconds between a finished call and the next one.
+var call_gap_max := 12.0
+var call_min_distance := 350.0        ## New calls appear at least this far from the ambulance.
+var call_time_base := 35.0            ## Seconds before another ambulance takes the call...
+var call_time_per_px := 0.04          ## ...plus this much per px of distance.
+var arrival_radius := 24.0
+var arrival_max_speed := 30.0         ## Must (almost) stop inside the marker.
+
+# --- Patient and pay -----------------------------------------------------
+var cpr_bpm := 110.0
+var cpr_beats := 16
+var cpr_fail_below := 0.35            ## CPR accuracy under this = patient lost.
+var critical_below := 60.0            ## Health under this = critical.
+var health_drain_stable := 0.4        ## Health lost per second on the way to hospital.
+var health_drain_critical := 1.0
+var patient_impact_threshold := 40.0  ## Crashes harder than this hurt the patient...
+var patient_impact_damage := 0.15     ## ...by this much per px/s above threshold.
+var par_speed := 140.0                ## Expected average speed to the hospital (for the time bonus).
+var par_slack := 8.0
+var base_pay := 800
+var pay_per_health := 12.0            ## A 100 %-health patient adds $1,200.
+var max_time_bonus := 600
+
 # --- Traffic --------------------------------------------------------------
 var traffic_count := 28
 var traffic_speed := 70.0

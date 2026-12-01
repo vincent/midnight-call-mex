@@ -17,6 +17,11 @@ const BLOCKS_X := 6
 const BLOCKS_Y := 6
 const AVENUE_ROW := 3                 ## Index of the horizontal street that is an avenue.
 const PLAZA_BLOCK := Vector2i(2, 1)
+const HOSPITAL_BLOCK := Vector2i(4, 4)
+const HOSPITAL_NAME := "Hospital General del Centro"
+## Real Centro Histórico street names (the blockout layout is not geographically accurate).
+const V_NAMES := ["Bolívar", "Isabel la Católica", "5 de Febrero", "Pino Suárez", "Correo Mayor", "Jesús María", "Santísima"]
+const H_NAMES := ["Belisario Domínguez", "Donceles", "Tacuba", "Av. Izazaga", "Regina", "San Jerónimo", "Fray Servando"]
 const ALLEY_CHANCE := 0.35
 const SEED := 19850919
 
@@ -47,6 +52,12 @@ var alleys: Array[Rect2] = []
 var trees: Array[Vector2] = []
 var plaza_rect := Rect2()
 var fountain := Vector2.ZERO
+var hospital_rect := Rect2()
+var hospital_bay := Vector2.ZERO     ## Where the ambulance stops to deliver (street, north of the hospital).
+## Places a call can come from: { street: Vector2 (stop point), patient: Vector2 (sidewalk), address: String }
+var call_sites: Array[Dictionary] = []
+
+var _block := Vector2i.ZERO
 
 var _rng := RandomNumberGenerator.new()
 var _ground: Node2D
@@ -134,10 +145,14 @@ func _layout() -> void:
 		for by in BLOCKS_Y:
 			var r := Rect2(v_start[bx] + v_width[bx], h_start[by] + h_width[by], BLOCK, BLOCK)
 			block_rects.append(r)
-			if Vector2i(bx, by) == PLAZA_BLOCK:
+			_block = Vector2i(bx, by)
+			if _block == PLAZA_BLOCK:
 				_layout_plaza(r)
+			elif _block == HOSPITAL_BLOCK:
+				_layout_hospital(r)
 			else:
 				_layout_block(r.grow(-SIDEWALK))
+	_compute_call_sites()
 
 
 func _layout_block(inner: Rect2) -> void:
@@ -183,7 +198,37 @@ func _add_building(r: Rect2) -> void:
 	if inner.size.x > 0 and inner.size.y > 0:
 		for i in _rng.randi_range(0, 2):
 			tinacos.append(inner.position + Vector2(_rng.randf() * inner.size.x, _rng.randf() * inner.size.y))
-	buildings.append({"rect": r, "color": color, "tinacos": tinacos})
+	buildings.append({"rect": r, "color": color, "tinacos": tinacos, "block": _block})
+
+
+func _layout_hospital(r: Rect2) -> void:
+	hospital_rect = r.grow(-SIDEWALK)
+	hospital_bay = Vector2(r.get_center().x, r.position.y - 10.0)
+	buildings.append({"rect": hospital_rect, "color": Color("#7d8f94"), "tinacos": [], "block": _block, "hospital": true})
+
+
+## Every building side that faces a street becomes a possible call address.
+func _compute_call_sites() -> void:
+	for b in buildings:
+		if b.get("hospital", false):
+			continue
+		var r: Rect2 = b.rect
+		var blk: Vector2i = b.block
+		var inner := Rect2(v_start[blk.x] + v_width[blk.x], h_start[blk.y] + h_width[blk.y], BLOCK, BLOCK).grow(-SIDEWALK)
+		var c := r.get_center()
+		var curb := SIDEWALK + 10.0
+		if absf(r.position.y - inner.position.y) < 0.5:
+			_add_site(Vector2(c.x, inner.position.y - curb), Vector2(c.x, inner.position.y - 3.0), H_NAMES[blk.y])
+		if absf(r.end.y - inner.end.y) < 0.5:
+			_add_site(Vector2(c.x, inner.end.y + curb), Vector2(c.x, inner.end.y + 3.0), H_NAMES[blk.y + 1])
+		if absf(r.position.x - inner.position.x) < 0.5:
+			_add_site(Vector2(inner.position.x - curb, c.y), Vector2(inner.position.x - 3.0, c.y), V_NAMES[blk.x])
+		if absf(r.end.x - inner.end.x) < 0.5:
+			_add_site(Vector2(inner.end.x + curb, c.y), Vector2(inner.end.x + 3.0, c.y), V_NAMES[blk.x + 1])
+
+
+func _add_site(street: Vector2, patient: Vector2, street_name: String) -> void:
+	call_sites.append({"street": street, "patient": patient, "street_name": street_name})
 
 
 func _layout_plaza(r: Rect2) -> void:
@@ -259,6 +304,9 @@ func _place_lights() -> void:
 		if _rng.randf() < 0.6:
 			_glow(a.get_center(), Color(1.0, 0.75, 0.45, 0.18), 26.0)
 	_glow(fountain, Color(0.3, 0.8, 1.0, 0.3), 40.0)
+	# Hospital: red ER sign and bright bay light.
+	_glow(Vector2(hospital_rect.get_center().x, hospital_rect.position.y - 2.0), Color(1.0, 0.15, 0.2, 0.5), 40.0)
+	_glow(hospital_bay, Color(0.85, 0.95, 1.0, 0.3), 50.0)
 
 
 func _glow(at: Vector2, color: Color, radius: float) -> void:
@@ -325,6 +373,14 @@ func _draw_ground() -> void:
 	g.draw_circle(fountain, 15.0, Color("#1d3d4a"))
 	g.draw_circle(fountain, 4.0, Color("#6b8a96"))
 
+	# Hospital ambulance bay
+	var bay := Rect2(hospital_bay - Vector2(26, 9), Vector2(52, 18))
+	g.draw_rect(bay, Color("#8f7a2e"), false, 1.0)
+	var sx := bay.position.x + 3.0
+	while sx < bay.end.x - 3.0:
+		g.draw_line(Vector2(sx, bay.end.y - 1), Vector2(sx + 6, bay.position.y + 1), Color("#5f5222"), 1.0)
+		sx += 6.0
+
 	# Map border curb
 	g.draw_rect(Rect2(Vector2.ZERO, map_size), CURB, false, 2.0)
 
@@ -365,7 +421,28 @@ func _draw_roofs() -> void:
 			g.draw_circle(t + Vector2(1, 1), 3.0, Color(0, 0, 0, 0.4))
 			g.draw_circle(t, 3.0, Color("#16161b"))
 			g.draw_circle(t + Vector2(-0.8, -0.8), 1.2, Color("#2e2e38"))
+	_draw_hospital_roof(g)
 	for t in trees:
 		g.draw_circle(t + Vector2(2, 2), 11.0, Color(0, 0, 0, 0.35))
 		g.draw_circle(t, 11.0, Color("#1c3526"))
 		g.draw_circle(t + Vector2(-2, -2), 7.0, Color("#25452e"))
+
+
+func _draw_hospital_roof(g: Node2D) -> void:
+	var r := hospital_rect
+	g.draw_rect(r, Color("#4c5659"))
+	g.draw_rect(Rect2(r.position, r.size - Vector2(2, 2)), Color("#7d8f94"))
+	g.draw_rect(r.grow(-3.0), Color("#93a6ab"), false, 1.0)
+	# Helipad
+	var h := r.get_center() + Vector2(24, 18)
+	g.draw_circle(h, 20.0, Color("#5d6b6f"))
+	g.draw_arc(h, 18.0, 0.0, TAU, 32, Color("#d6d0b8"), 1.0)
+	g.draw_rect(Rect2(h.x - 7, h.y - 8, 2, 16), Color("#d6d0b8"))
+	g.draw_rect(Rect2(h.x + 5, h.y - 8, 2, 16), Color("#d6d0b8"))
+	g.draw_rect(Rect2(h.x - 5, h.y - 1, 10, 2), Color("#d6d0b8"))
+	# Red cross
+	var c := r.get_center() + Vector2(-34, -20)
+	g.draw_rect(Rect2(c.x - 12, c.y - 4, 24, 8), Color("#c8323c"))
+	g.draw_rect(Rect2(c.x - 4, c.y - 12, 8, 24), Color("#c8323c"))
+	var font := ThemeDB.fallback_font
+	g.draw_string(font, Vector2(r.position.x, r.position.y + 12), "URGENCIAS", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 9, Color("#ffd9d9"))

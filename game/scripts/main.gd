@@ -1,6 +1,6 @@
 extends Node2D
-## Prototype M1 — driving-feel sandbox.
-## Builds the district, the ambulance, traffic, the camera and the HUD.
+## Prototype — M1 driving sandbox + M2 call loop.
+## Builds the district, the ambulance, traffic, the call manager, the camera and the HUD.
 ##
 ## Command-line options (after `--`), used for automated checks:
 ##   --autodrive           scripted driving instead of player input
@@ -12,6 +12,8 @@ var district: District
 var ambulance: Ambulance
 var camera: ChaseCamera
 var hud: Hud
+var calls: CallManager
+var marker: CallMarker
 var traffic: Array[TrafficCar] = []
 var cli := {}
 
@@ -44,8 +46,18 @@ func _ready() -> void:
 	ambulance.crashed.connect(func(impact: float, _at: Vector2) -> void:
 		camera.add_shake(impact * Tuning.shake_per_impact))
 
+	marker = CallMarker.new()
+	add_child(marker)
+	calls = CallManager.new()
+	calls.district = district
+	calls.ambulance = ambulance
+	calls.marker = marker
+	add_child(calls)
+
 	hud = Hud.new()
 	hud.ambulance = ambulance
+	hud.calls = calls
+	hud.district = district
 	hud.traffic = traffic
 	add_child(hud)
 

@@ -1,0 +1,17 @@
+{
+	"unit": "San Judas 1",
+	"situations": [
+		{ "es": "Señora de 70 años, no respira.", "en": "70-year-old woman, not breathing." },
+		{ "es": "Señor se desplomó en la tiendita.", "en": "Man collapsed in the corner store." },
+		{ "es": "Abuelito inconsciente en el baño.", "en": "Elderly man unconscious in the bathroom." },
+		{ "es": "Taquero se desmayó frente al trompo.", "en": "Taco vendor fainted in front of the spit." },
+		{ "es": "Luchador retirado, paro cardiaco después de la función.", "en": "Retired wrestler, cardiac arrest after the show." },
+		{ "es": "Mariachi colapsó en plena serenata.", "en": "Mariachi collapsed mid-serenade." },
+		{ "es": "Joven inconsciente afuera del antro.", "en": "Young man unconscious outside the club." },
+		{ "es": "Señora no responde, la familia está histérica.", "en": "Woman unresponsive, the family is hysterical." },
+		{ "es": "Velador encontrado sin pulso.", "en": "Night watchman found without a pulse." },
+		{ "es": "Tío se puso morado en la posada.", "en": "Uncle turned purple at the posada." },
+		{ "es": "Hombre electrocutado colgándose de la luz.", "en": "Man electrocuted stealing power from the line." },
+		{ "es": "Señor de 55 años, dolor en el pecho, ya no habla.", "en": "55-year-old man, chest pain, no longer talking." }
+	]
+}

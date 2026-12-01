@@ -1,17 +1,30 @@
 class_name Hud
 extends CanvasLayer
-## Minimal driving HUD: speed, damage, siren, controls hint. F1 toggles a tuning/debug overlay.
+## Driving HUD: speed/damage/siren, money + shift clock, current objective, radio messages,
+## toasts, off-screen target arrow and minimap. F1 toggles a debug overlay.
+
+const RADIO_TIME := 7.0
+const TOAST_TIME := 3.5
+const MINIMAP := Rect2(394, 4, 82, 82)
 
 var ambulance: Ambulance
+var calls: CallManager
+var district: District
 var traffic: Array[TrafficCar] = []
 var show_debug := false
 
 var _panel: Control
 var _font: Font
+var _radio_es := ""
+var _radio_en := ""
+var _radio_t := 99.0
+var _toasts: Array[Dictionary] = []   ## { text, color, t }
+var _shown_money := 0.0
 
 
 func _ready() -> void:
 	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_font = ThemeDB.fallback_font
 	if _font is FontFile:
 		_font = (_font as FontFile).duplicate()
@@ -21,6 +34,21 @@ func _ready() -> void:
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_panel)
 	_panel.draw.connect(_draw_hud)
+	if calls:
+		calls.radio.connect(_on_radio)
+		calls.toast.connect(_on_toast)
+
+
+func _on_radio(es: String, en: String) -> void:
+	_radio_es = es
+	_radio_en = en
+	_radio_t = 0.0
+
+
+func _on_toast(text: String, color: Color) -> void:
+	_toasts.append({"text": text, "color": color, "t": 0.0})
+	if _toasts.size() > 4:
+		_toasts.pop_front()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -28,43 +56,172 @@ func _unhandled_input(event: InputEvent) -> void:
 		show_debug = not show_debug
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_radio_t += delta
+	for t in _toasts:
+		t.t += delta
+	while not _toasts.is_empty() and _toasts[0].t >= TOAST_TIME:
+		_toasts.pop_front()
+	_shown_money = move_toward(_shown_money, GameState.money, maxf(400.0, absf(GameState.money - _shown_money) * 3.0) * delta)
 	_panel.queue_redraw()
 
 
-func _text(at: Vector2, s: String, size := 10, color := Color.WHITE) -> void:
-	_panel.draw_string(_font, at + Vector2(1, 1), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(0, 0, 0, 0.8))
-	_panel.draw_string(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+func _text(at: Vector2, s: String, size := 10, color := Color.WHITE, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	_panel.draw_string(_font, at + Vector2(1, 1), s, align, width, size, Color(0, 0, 0, 0.8))
+	_panel.draw_string(_font, at, s, align, width, size, color)
 
 
 func _draw_hud() -> void:
 	if ambulance == null:
 		return
+	if calls and calls.state == CallManager.State.TREATING:
+		return   # the mini-game owns the screen
+	_draw_vehicle_box()
+	_draw_money_clock()
+	if calls:
+		_draw_objective()
+		_draw_radio()
+		_draw_toasts()
+		_draw_target_arrow()   # last, so the radio box never hides it
+	if district:
+		_draw_minimap()
+	_text(Vector2(6, 266), "WASD drive · brake+steer drift · SPACE siren / CPR · R reset · F1 debug", 7, Color("#7a7a86"))
+	if show_debug:
+		_draw_debug()
+
+
+func _draw_vehicle_box() -> void:
 	var p := _panel
 	p.draw_rect(Rect2(4, 4, 96, 40), Color(0, 0, 0, 0.55))
 	_text(Vector2(9, 16), "%3d km/h" % int(absf(ambulance.forward_speed) * 0.5), 11)
-	# Damage bar
 	_text(Vector2(9, 29), "DAMAGE", 8, Color("#bbbbbb"))
 	var frac := ambulance.damage / 100.0
 	p.draw_rect(Rect2(46, 23, 48, 5), Color("#222228"))
 	p.draw_rect(Rect2(46, 23, 48 * frac, 5), Color("#3fbf5f").lerp(Color("#e03a3a"), frac))
-	# Siren
 	var flash := fmod(Time.get_ticks_msec() / 250.0, 2.0) < 1.0
 	var siren_color := (Color("#ff4050") if flash else Color("#5080ff")) if ambulance.siren_on else Color("#666670")
 	_text(Vector2(9, 40), "SIRENA " + ("ON" if ambulance.siren_on else "off"), 8, siren_color)
 	if ambulance.drifting:
 		_text(Vector2(64, 40), "DRIFT", 8, Color("#ffd040"))
 
-	_text(Vector2(6, 265), "WASD/arrows drive · brake+steer at speed = drift · SPACE siren · R reset · F1 debug", 8, Color("#9a9aa6"))
 
-	if show_debug:
-		var lines := [
-			"FPS %d" % Engine.get_frames_per_second(),
-			"fwd %.0f  lat %.0f" % [ambulance.forward_speed, ambulance.lateral_speed],
-			"perf %.2f  dmg %.1f" % [ambulance.performance(), ambulance.damage],
-			"pos %.0f, %.0f  rot %.0f°" % [ambulance.global_position.x, ambulance.global_position.y, rad_to_deg(ambulance.rotation)],
-			"traffic %d" % traffic.size(),
-		]
-		p.draw_rect(Rect2(330, 4, 146, 12 + lines.size() * 10), Color(0, 0, 0, 0.6))
-		for i in lines.size():
-			_text(Vector2(334, 15 + i * 10), lines[i], 8, Color("#a0ffa0"))
+func _draw_money_clock() -> void:
+	var p := _panel
+	p.draw_rect(Rect2(186, 4, 108, 16), Color(0, 0, 0, 0.55))
+	_text(Vector2(191, 16), GameState.money_text(int(_shown_money)), 10, Color("#90f090"))
+	_text(Vector2(254, 16), GameState.clock_text(), 10, Color("#ffd27a"))
+
+
+func _draw_objective() -> void:
+	var p := _panel
+	var lines: Array = []
+	match calls.state:
+		CallManager.State.WAITING:
+			lines = [["Esperando llamada… · Waiting for a call", Color("#9a9aa6")]]
+		CallManager.State.TO_PATIENT:
+			var urgent := calls.call_time_left < 15.0
+			lines = [
+				["→ Paciente: " + calls.address, Color("#ff8a96")],
+				["%d m  ·  %ds before another unit takes it" % [_meters(calls.target_position()), int(calls.call_time_left)],
+					Color("#ff5050") if urgent else Color("#bbbbbb")]]
+		CallManager.State.TO_HOSPITAL:
+			lines = [
+				["→ " + District.HOSPITAL_NAME, Color("#8ad8ff")],
+				["%d m  ·  %s" % [_meters(calls.target_position()), "CRÍTICO" if calls.is_critical() else "estable"],
+					Color("#ff9a40") if calls.is_critical() else Color("#bbbbbb")]]
+	var h := 6.0 + lines.size() * 10.0
+	var w := 186.0
+	p.draw_rect(Rect2(4, 48, w, h + (10.0 if calls.state == CallManager.State.TO_HOSPITAL else 0.0)), Color(0, 0, 0, 0.55))
+	for i in lines.size():
+		_text(Vector2(8, 58 + i * 10), lines[i][0], 8, lines[i][1])
+	if calls.state == CallManager.State.TO_HOSPITAL:
+		var hp := clampf(calls.patient_health / 100.0, 0.0, 1.0)
+		_text(Vector2(8, 78), "Paciente", 8, Color("#bbbbbb"))
+		p.draw_rect(Rect2(50, 72, 130, 5), Color("#222228"))
+		var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 120.0) if calls.is_critical() else 1.0
+		p.draw_rect(Rect2(50, 72, 130 * hp, 5), Color(Color("#e03a3a").lerp(Color("#3fbf5f"), hp), pulse))
+
+
+func _meters(world: Vector2) -> int:
+	return int(ambulance.global_position.distance_to(world) * 0.5)
+
+
+## Arrow on the screen edge pointing to an off-screen target.
+func _draw_target_arrow() -> void:
+	if not calls.has_target():
+		return
+	var screen := get_viewport().get_canvas_transform() * calls.target_position()
+	var inner := Rect2(14, 14, 452, 242)
+	if inner.has_point(screen):
+		return
+	var center := Vector2(240, 135)
+	var dir := (screen - center).normalized()
+	# Intersect the ray from the center with the inner rect.
+	var tx := (inner.end.x - center.x) / dir.x if dir.x > 0.0 else ((inner.position.x - center.x) / dir.x if dir.x < 0.0 else INF)
+	var ty := (inner.end.y - center.y) / dir.y if dir.y > 0.0 else ((inner.position.y - center.y) / dir.y if dir.y < 0.0 else INF)
+	var pos := center + dir * minf(tx, ty)
+	var color := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
+	var side := dir.orthogonal()
+	var pulse := 1.0 + 0.15 * sin(Time.get_ticks_msec() / 150.0)
+	var tip := pos + dir * 7.0 * pulse
+	_panel.draw_colored_polygon(PackedVector2Array([tip, pos - dir * 4.0 + side * 6.0, pos - dir * 4.0 - side * 6.0]), color)
+	var label := "%d m" % _meters(calls.target_position())
+	var lp := (pos - dir * 18.0).clamp(Vector2(4, 14), Vector2(440, 262))
+	_text(lp - Vector2(12, -3), label, 8, color)
+
+
+func _draw_radio() -> void:
+	if _radio_t > RADIO_TIME:
+		return
+	var p := _panel
+	var alpha := clampf((RADIO_TIME - _radio_t) * 2.0, 0.0, 1.0)
+	var box := Rect2(4, 222, 472, 34)
+	p.draw_rect(box, Color(0.05, 0.06, 0.08, 0.8 * alpha))
+	p.draw_rect(box, Color(0.9, 0.7, 0.3, 0.6 * alpha), false, 1.0)
+	_text(Vector2(9, 233), "RADIO", 8, Color(1.0, 0.8, 0.35, alpha))
+	var chars := int(_radio_t * 45.0)
+	_text(Vector2(42, 233), _radio_es.substr(0, chars), 8, Color(1, 1, 1, alpha), 430)
+	if chars >= _radio_es.length():
+		_text(Vector2(42, 247), _radio_en, 8, Color(0.6, 0.6, 0.65, alpha), 430)
+
+
+func _draw_toasts() -> void:
+	for i in _toasts.size():
+		var t: Dictionary = _toasts[i]
+		var alpha := clampf((TOAST_TIME - t.t) * 2.0, 0.0, 1.0)
+		var y := 34.0 + i * 12.0 - minf(t.t, 0.2) * 10.0
+		_text(Vector2(104, y), t.text, 9, Color(t.color, alpha), 290, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_minimap() -> void:
+	var p := _panel
+	var m := MINIMAP
+	var s := minf(m.size.x / district.map_size.x, m.size.y / district.map_size.y)
+	var off := m.position + (m.size - district.map_size * s) * 0.5
+	p.draw_rect(m.grow(2.0), Color(0, 0, 0, 0.7))
+	p.draw_rect(Rect2(off, district.map_size * s), Color("#3a3a46"))
+	for r in district.block_rects:
+		p.draw_rect(Rect2(off + r.position * s, r.size * s), Color("#16161c"))
+	p.draw_rect(Rect2(off + district.hospital_rect.position * s, district.hospital_rect.size * s), Color("#1f4a5a"))
+	p.draw_rect(Rect2(off + district.hospital_rect.get_center() * s - Vector2(1, 3), Vector2(2, 6)), Color("#e03a3a"))
+	p.draw_rect(Rect2(off + district.hospital_rect.get_center() * s - Vector2(3, 1), Vector2(6, 2)), Color("#e03a3a"))
+	if calls and calls.has_target() and fmod(Time.get_ticks_msec() / 300.0, 2.0) < 1.4:
+		var c := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
+		p.draw_circle(off + calls.target_position() * s, 3.0, c)
+	var a := off + ambulance.global_position * s
+	var f := Vector2.RIGHT.rotated(ambulance.rotation)
+	p.draw_colored_polygon(PackedVector2Array([a + f * 4.0, a - f * 3.0 + f.orthogonal() * 3.0, a - f * 3.0 - f.orthogonal() * 3.0]), Color.WHITE)
+
+
+func _draw_debug() -> void:
+	var lines := [
+		"FPS %d" % Engine.get_frames_per_second(),
+		"fwd %.0f  lat %.0f" % [ambulance.forward_speed, ambulance.lateral_speed],
+		"perf %.2f  dmg %.1f" % [ambulance.performance(), ambulance.damage],
+		"pos %.0f, %.0f" % [ambulance.global_position.x, ambulance.global_position.y],
+		"traffic %d" % traffic.size(),
+		"calls %d done / %d lost" % [GameState.calls_done, GameState.calls_lost],
+	]
+	_panel.draw_rect(Rect2(330, 92, 146, 12 + lines.size() * 10), Color(0, 0, 0, 0.6))
+	for i in lines.size():
+		_text(Vector2(334, 103 + i * 10), lines[i], 8, Color("#a0ffa0"))
