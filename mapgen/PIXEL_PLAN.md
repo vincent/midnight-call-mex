@@ -47,7 +47,7 @@ Decision: Tlalpan keeps `rotate_deg: 0`.
 5. **Signal headings** (PENDING.md): emit `heading` for `traffic_signal` while touching `furniture.json`.
 
 ### D. Real art (step 8)
-**Status: first pass done** as `mapgen/kit/v1/` (AI-generated vehicles, vegetation, stall, large tinacos, ground and roof textures; `kit_check.py` PASS; rebuild with `tools/artgen_ai/build_kit.sh`, raw images in `art/gen_raw/`). Not yet built into `game/map/`, and sidewalk/dirt/sand tiles plus small props are still placeholder. Wiring vehicle sprites into the Godot cars is separate.
+**Status: first pass done** as `mapgen/kit/v1/` (AI-generated vehicles, vegetation, stall, large tinacos, ground and roof textures; `kit_check.py` PASS; rebuild with `tools/artgen_ai/build_kit.sh`, raw images in `art/gen_raw/`). Not yet built into `game/map/`, and sidewalk tiles plus small props are still placeholder. Wiring vehicle sprites into the Godot cars is separate.
 
 1. Produce the real sprites with the image-model workflow, following `art/style_v1/STYLE_SPEC.md` and the sizes and anchors in `kit/placeholder/kit.yaml`.
 2. Make a new kit folder (`mapgen/kit/v1/`) instead of overwriting `placeholder/`, so the placeholder stays as a regression baseline.

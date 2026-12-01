@@ -7,12 +7,13 @@ PY="mapgen/.venv/bin/python -I"; P="$PY tools/artgen_ai/process.py"; R=art/gen_r
 rm -rf $K; cp -r mapgen/kit/placeholder $K; rm -f $K/kit_sheet.png
 sed -i '1,2d' $K/kit.yaml   # drop the GENERATED header so the generator never wipes this folder
 mkdir -p $K/ground $K/roofs
-# sidewalk, dirt, sand stay the placeholder (sub-pixel joints / palette has no matching ramp); the rest is generated
+# organic textures are cross-faded; cobble/parking are cut where they wrap cleanly; sidewalk stays placeholder (generated joints do not align across tiles)
 $P tiles $R/tex_cobblestone.png $K/ground/cobblestone 3 16 --noblend --win 20 --sat 0.75
 $P tiles $R/tex_parking.png     $K/ground/parking     3 16 --noblend --win 32
+$P tiles $R/tex_dirt.png $K/ground/dirt 3 16 --seed 3 --sat 1.0
 for m in asphalt grass ground; do $P tiles $R/tex_$m.png $K/ground/$m 3 16 --seed 3 --sat 1.2; done
 for m in slate concrete tar teal; do $P tiles $R/roof_$m.png $K/roofs/$m 2 16 --seed 5 --sat 1.3; done
-for m in terracotta; do $P tiles $R/roof_$m.png $K/roofs/$m 2 16 --seed 5 --sat 0.85; done
+for m in terracotta sand; do $P tiles $R/roof_$m.png $K/roofs/$m 2 16 --seed 5 --sat 0.85; done
 # vehicles (face east, symmetric, ink outline)
 V="--vehicle --stretch --sat 1.5"
 $P sprite $R/ambulance.png $K/vehicles/ambulance.png 22 8 $V
