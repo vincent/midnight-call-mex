@@ -218,3 +218,46 @@ a running Godot yet.
 - No building heights or shadows; roofs only. Trees are procedural, not mapped.
 - Junction markings are cleared with a distance rule, so very irregular junctions can show small gaps or stubs.
 - OSM data is (c) OpenStreetMap contributors (ODbL). Credit it in the game.
+
+## Pixel-art renderer (`renderer: pixel`)
+
+`build_map.py` can paint the visual chunks with an art kit (`mapgen/kit/`, see its README) instead of flat colors.
+Code: `pixel_render.py`; checks: `check_pixel.py`.
+
+```bash
+python3 build_map.py in.zip --out out/px --renderer pixel                      # kit from style.yaml (pixel.kit)
+python3 build_map.py in.zip --out out/px --renderer pixel --kit mapgen/kit/debug --check-props
+```
+
+- `renderer: flat` (default) is unchanged: tiles, sem, pois, furniture and roads are byte-identical to before; the
+  manifest only gains `renderer`.
+- `pixel.kit` is resolved relative to `style.yaml`; `--kit` is relative to the cwd. Everything tunable is in the
+  `pixel:` section of `style.yaml` (roof family per building type, OSM surface -> ground, prop densities, halo).
+- **sem/ is identical for both renderers.** Collision never depends on the art. Procedural tree discs are still in
+  sem/ (as `tree`) even though pixel mode draws kit vegetation instead.
+- Extra outputs in pixel mode: `props.json` (every placed sprite), street lamps appended to `furniture.json`
+  (`street_lamp`), manifest keys `kit` (path + sha256 of kit.yaml), `halo_px`, `counts.props`.
+- `--check-props` re-verifies the placement list geometrically and writes `props_check.json` (incl. lamps per km).
+
+### The chunk-independence rule
+
+**A pixel depends only on its absolute position in the map frame, never on the chunk it is rendered in.** With
+`ux = floor(E_m * px_per_m)` and `uy = floor(N_m * px_per_m)` (image row = `-uy-1`):
+
+- ground/roof textures are sampled at `(ux % 16, uy % 16)`, variants chosen by `crc32(seed:ground:ux//16:uy//16)`;
+- polygons are rasterized by our own scanline from absolute coordinates (pixel-centre rule). PIL's polygon fill is
+  not used because it truncates vertices and so can differ by a pixel between chunk origins;
+- props are placed **once, globally** (parent process, before the pool forks) and each chunk draws the ones its
+  window overlaps, clipped (negative offsets for sprites crossing the border);
+- each chunk is rendered with `halo_px` extra pixels so edge/parapet neighbour lookups see what the neighbour sees.
+
+Why: tiles are streamed and may be re-rendered or re-sized independently; a rule that varies by chunk would show seams
+and make adding a chunk change its neighbours. Verified by rendering chunk_px 512 vs 256 and comparing (`check_pixel.py seams`).
+
+### Known limits
+
+- No medians are detected, so no median props (kit `where: median` is unused).
+- Water has no kit ground: water, rail (and steps -> sidewalk) use flat colors from `style.yaml` (`fallback_ground`).
+- Clotheslines are axis-aligned only (rotating the map frame with `map_frame` makes more roofs fit).
+- Tree discs outside parks (and the sem tree discs) are not drawn in pixel mode; only `trees: true` areas get kit vegetation.
+- Props are visual only: `solid` sprites do not (yet) write into sem/.

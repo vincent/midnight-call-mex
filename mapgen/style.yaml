@@ -197,3 +197,56 @@ furniture:
   "man_made=surveillance":   camera
 
 poi_dedupe_distance: 25   # same name+category closer than this (m) is merged
+
+# ---------------------------------------------------------------- renderer
+# flat: the flat-color tiles above. pixel: paint tiles with an art kit (mapgen/kit/README.md), see
+# mapgen/pixel_render.py. The semantic grid (sem/) is identical for both. CLI: --renderer, --kit.
+renderer: flat
+pixel:
+  kit: kit/placeholder           # art kit folder, relative to THIS file (CLI --kit is relative to the cwd)
+  halo_px: 4                     # extra pixels rendered around each chunk (edges, parapets); >= widest edge/parapet
+  roof_family_by_building:       # building=* tag -> kit roof family id; others pick a family by seeded hash
+    hospital: concrete
+    school: sand
+    commercial: slate
+    retail: slate
+    industrial: tar
+    church: sand
+    roof: slate
+  surface_to_ground:             # OSM surface tag of a drivable road -> kit ground (default: class_to_ground.road)
+    asphalt: asphalt
+    paved: asphalt
+    concrete: asphalt
+    paving_stones: cobblestone
+    sett: cobblestone
+    cobblestone: cobblestone
+    unpaved: dirt
+    dirt: dirt
+    ground: dirt
+    gravel: dirt
+  class_to_ground:               # visual class -> kit ground
+    ground: ground
+    grass: grass
+    sidewalk: sidewalk
+    road: asphalt
+    parking: parking
+    path: dirt
+    crosswalk: asphalt
+  fallback_ground: {water: water, steps: sidewalk, rail: rail}   # classes the kit has no ground for: a kit
+                                 # ground name, else a key of `colors:` above (flat color, e.g. water, rail)
+  markings_to_kit: {mark_white: dash_white, mark_yellow: solid_yellow, crosswalk: crosswalk}
+  props:
+    roof_per_100m2: 0.5
+    roof_edge_margin_px: 2       # keep props this far inside the parapet
+    sidewalk_per_100m_of_road: 2.0
+    sidewalk_trees_per_100m_of_road: 0.4
+    trunk_radius_px: 2           # vegetation: only the trunk (anchor +- this) must be on its surface; canopy may overhang
+    lamp_prop: lamp              # kit prop id used for street lamps
+    lamp_spacing_m: 30
+    lamp_classes: [primary, secondary, tertiary, residential]
+    park_per_100m2: 0.9          # replaces the procedural tree discs (visual only; sem keeps the discs)
+    clothesline_probability: 0.35
+    clothesline_min_roof_m2: 60
+    stall_every_nth_poi: 4       # deterministic: crc32(seed:stall:osm_id) % N == 0, POIs of the stall's poi_categories
+    stall_snap_m: 15             # stall goes on the nearest sidewalk strip point within this distance
+    tries_per_prop: 30           # dart-throwing candidates per wanted prop

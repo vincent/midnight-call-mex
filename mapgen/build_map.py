@@ -367,6 +367,7 @@ def build_roads(lines, cfg):
                          sidewalk=bool(spec.get("sidewalk", False)),
                          markings=bool(spec.get("markings", False)),
                          osm_id=row.osm_id,
+                         surface=row.surface if is_set(getattr(row, "surface", None)) else None,
                          # graph-only fields (not used for drawing)
                          oneway_tag=ow_tag, name=name if is_set(name) else None,
                          maxspeed=parse_maxspeed(getattr(row, "maxspeed", None))))
@@ -430,7 +431,7 @@ def build_markings(roads, cfg):
                 if min(p.distance(Point(ng.coords[0])), p.distance(Point(ng.coords[-1]))) > 0.6:
                     cuts[n].append(p.buffer(roads[i]["width"] / 2 + extra))
 
-    polys, colors, layers = [], [], []
+    polys, colors, layers, centre = [], [], [], []
 
     def add(lines_, color, layer, solid):
         for ln in lines_:
@@ -442,6 +443,7 @@ def build_markings(roads, cfg):
                         polys.append(b)
                         colors.append(color)
                         layers.append(layer)
+                        centre.append(s)
 
     for i in drive:
         r = roads[i]
@@ -464,7 +466,7 @@ def build_markings(roads, cfg):
                         add([piece], "mark_yellow", r["layer"], False)
                 else:
                     add([piece.offset_curve(off)], "mark_white", r["layer"], False)
-    return polys, colors, layers
+    return polys, colors, layers, centre
 
 
 def build_crosswalks(points, roads, cfg):
@@ -1003,13 +1005,17 @@ def render_chunk(job):
 
     # clip to extract outline
     vis, sem = V.img, S.img
+    pixel = g.get("renderer") == "pixel"
+    if pixel:   # art-kit tile replaces the flat one (which is still drawn above, alongside sem, unchanged)
+        vis = Image.fromarray(g["pixel_render"].render(g, cx, cy), "RGBA")
     mask = g["mask"]
     if mask is not None and not mask.contains(bx):
-        mv = Canvas("sem", g["chunk_px"], s_vis, xmin, ymax, 0)
-        mv.fill(mask.intersection(bx), 255)
+        if not pixel:   # pixel tiles carry their own (chunk-independent) outline alpha
+            mv = Canvas("sem", g["chunk_px"], s_vis, xmin, ymax, 0)
+            mv.fill(mask.intersection(bx), 255)
+            vis.putalpha(ImageChops.multiply(vis.getchannel("A"), mv.img))
         ms = Canvas("sem", g["sem_px"], s_sem, xmin, ymax, 0)
         ms.fill(mask.intersection(bx), 255)
-        vis.putalpha(ImageChops.multiply(vis.getchannel("A"), mv.img))
         sem = Image.composite(sem, Image.new("L", sem.size, sem_id["void"]), ms.img)
 
     name = f"{cx}_{cy}.png"
@@ -1034,15 +1040,29 @@ def main():
                     help="override map_frame.rotate_pivot: 'E,N' in UTM meters, or 'auto'")
     ap.add_argument("--frame-from", default=None, metavar="MANIFEST",
                     help="reuse rotate_deg + pivot from an earlier manifest.json (same frame for adjacent extracts)")
+    ap.add_argument("--renderer", choices=("flat", "pixel"), default=None,
+                    help="override style.yaml renderer: flat colors or the pixel-art kit")
+    ap.add_argument("--kit", default=None, help="override pixel.kit: art kit folder (relative to the cwd)")
+    ap.add_argument("--chunk-px", type=int, default=None, help="override scale.chunk_px (testing)")
+    ap.add_argument("--check-props", action="store_true",
+                    help="pixel: re-verify every prop placement geometrically, write props_check.json")
     args = ap.parse_args()
 
     t0 = time.time()
     cfg = yaml.safe_load(Path(args.config).read_text())
+    renderer = args.renderer or cfg.get("renderer", "flat")
+    if renderer not in ("flat", "pixel"):
+        sys.exit(f"renderer must be flat or pixel, got {renderer!r}")
+    if args.chunk_px:
+        cfg["scale"]["chunk_px"] = args.chunk_px
     out = Path(args.out)
     if out.exists():
         for sub in ("tiles", "sem"):
             if (out / sub).exists():
                 shutil.rmtree(out / sub)
+        for f in ("props.json", "props_check.json"):     # pixel-only outputs from an earlier run
+            if (out / f).exists():
+                (out / f).unlink()
     (out / "tiles").mkdir(parents=True, exist_ok=True)
     (out / "sem").mkdir(parents=True, exist_ok=True)
 
@@ -1065,7 +1085,8 @@ def main():
         return df.to_crs(epsg) if df is not None else None
 
     # ---- tags
-    lines = expand_tags(lines, ["lanes", "oneway", "layer", "bridge", "tunnel", "width", "junction", "maxspeed"])
+    lines = expand_tags(lines, ["lanes", "oneway", "layer", "bridge", "tunnel", "width", "junction", "maxspeed",
+                                "surface"])
     polys = expand_tags(polys, ["building:levels", "layer", "tunnel"])
     points = expand_tags(points, ["amenity", "shop", "tourism", "historic", "office", "craft", "brand",
                                   "addr:street", "addr:housenumber"])
@@ -1171,8 +1192,9 @@ def main():
             if lv:
                 base = lighten(base, min(lv * cfg["levels_brighten_per_level"], cfg["levels_brighten_max"]))[:3]
             fill = tuple(base[:3]) + (255,)
-            brow.append((gm, fill, darken(fill, cfg["colors"]["building_edge_darken"])))
-    buildings = Layer([b[0] for b in brow], vis=[b[1] for b in brow], edge=[b[2] for b in brow])
+            brow.append((gm, fill, darken(fill, cfg["colors"]["building_edge_darken"]), oid, bt))
+    buildings = Layer([b[0] for b in brow], vis=[b[1] for b in brow], edge=[b[2] for b in brow],
+                      oid=[b[3] for b in brow], btype=[b[4] for b in brow])
     log(f"buildings: {len(buildings)}")
 
     # ---- roads
@@ -1180,13 +1202,15 @@ def main():
     log(f"roads: {len(roads)}")
     p_geoms, p_attr = [], dict(layer=[], order=[], vis=[], sem=[])
     c_geoms, c_attr = [], dict(layer=[], order=[], vis=[])
-    a_geoms, a_attr = [], dict(layer=[], order=[])
+    a_geoms, a_attr = [], dict(layer=[], order=[], surface=[], cls=[])
     sw = cfg["sidewalk_width"]
     for r in roads:
         if r["kind"] == "road":
             a_geoms.append(r["geom"].buffer(r["width"] / 2, cap_style="round", resolution=8))
             a_attr["layer"].append(r["layer"])
             a_attr["order"].append(r["order"])
+            a_attr["surface"].append(r["surface"])
+            a_attr["cls"].append(r["cls"])
             if r["sidewalk"]:
                 c_geoms.append(r["geom"].buffer(r["width"] / 2 + sw, cap_style="round", resolution=8))
                 c_attr["vis"].append(colors["sidewalk"])
@@ -1216,8 +1240,8 @@ def main():
     water_lines, rail = Layer(wl), Layer(rl)
 
     # ---- markings + crosswalks
-    mpolys, mcol, mlay = build_markings(roads, cfg)
-    marks = Layer(mpolys, layer=mlay, color=mcol)
+    mpolys, mcol, mlay, mline = build_markings(roads, cfg)
+    marks = Layer(mpolys, layer=mlay, color=mcol, line=mline)
     cross_pts = points[points["highway"] == "crossing"] if points is not None and "highway" in points.columns else None
     (cb, cr), heading = build_crosswalks(cross_pts, roads, cfg) if cross_pts is not None and len(cross_pts) else (([], []), {})
     bars = Layer(cb, layer=[0] * len(cb))
@@ -1272,11 +1296,26 @@ def main():
         jobs = jobs[:args.limit_chunks]
     log(f"chunks to render: {len(jobs)}")
 
+    # ---- pixel renderer: kit + global prop placement, once, before the fork
+    pix = None
+    if renderer == "pixel":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script dir from sys.path
+        import pixel_render
+        pix = pixel_render.prepare(cfg, args.config, args.kit, ppm, chunk_px, roads,
+                                   dict(buildings=buildings, asph=asph, casing=casing, obstacle=obstacle),
+                                   area_rows, pois, (origin_e, origin_n), scatter_trees, log)
+        furn = furn + pix.lamps
+        if args.check_props:
+            chk = pixel_render.verify_placements(pix, ppm)
+            (out / "props_check.json").write_text(json.dumps(chk, indent=1))
+            log(f"props check: {json.dumps(chk['summary'])}")
+
     thumb = 16
     G.update(cfg=cfg, ppm=ppm, sppm=sppm, chunk_m=cm, chunk_px=chunk_px, sem_px=sem_px,
              origin_e=origin_e, origin_n=origin_n, colors=colors, areas=areas, buildings=buildings,
              paths=paths, casing=casing, asph=asph, marks=marks, bars=bars, rects=rects,
-             water_lines=water_lines, rail=rail, trees=trees, mask=mask, out=out, thumb=thumb)
+             water_lines=water_lines, rail=rail, trees=trees, mask=mask, out=out, thumb=thumb,
+             renderer=renderer, gx0=gx0, gy1=gy1, pix=pix, pixel_render=pix and pixel_render)
     if mask is not None:
         shapely.prepare(mask)
 
@@ -1315,7 +1354,15 @@ def main():
         counts=dict(buildings=len(buildings), roads=len(roads), pois=len(pois), furniture=len(furn),
                     trees=int(len(trees[0])), markings=len(marks), crosswalks=len(rects),
                     graph_nodes=len(graph["nodes"]), graph_edges=len(graph["edges"])),
+        renderer=renderer,
     )
+    if pix is not None:
+        manifest["kit"] = dict(path=str(pix.kit_path), sha256_of_kit_yaml=pix.kit_sha)
+        manifest["halo_px"] = pix.halo
+        manifest["counts"]["props"] = pix.counts
+        manifest["props_path"] = "props.json"
+        (out / "props.json").write_text(json.dumps(pixel_render.props_json(pix, (origin_e, origin_n), ppm),
+                                                   separators=(",", ":")))
     (out / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")))
     (out / "pois.json").write_text(json.dumps(dict(version=1, pois=pois), ensure_ascii=False, indent=1))
     (out / "furniture.json").write_text(json.dumps(dict(version=1, items=furn), separators=(",", ":")))
