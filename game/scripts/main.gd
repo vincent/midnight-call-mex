@@ -1,9 +1,9 @@
 extends Node2D
-## Prototype — M1 driving sandbox + M2 call loop.
-## Builds the world, the ambulance, traffic, the call manager, the camera and the HUD.
+## Prototype — M1 driving sandbox + M2 call loop + M3 rival.
+## Builds the world, the ambulance, traffic, the call manager, the rival, the camera and the HUD.
 ##
-## World: the generated city map (res://scenes/map.tscn, child "Map") by default. Traffic, the call loop
-## and the rival still need the blockout District road graph, so they only run in district mode.
+## World: the generated city map (res://scenes/map.tscn, child "Map") by default, or the blockout District.
+## Gameplay only sees the world through `nav` (a RoadNet: MapNet on the map, DistrictNet on the District).
 ##
 ## Command-line options (after `--`), used for automated checks:
 ##   --autodrive           scripted driving instead of player input
@@ -12,13 +12,14 @@ extends Node2D
 ##   --screenshot-frame=N  when to take it (default 180)
 ##   --scenario=NAME       ram, ram-rival, call, call-bad, idle, preview (see AutoDriver)
 ##   --follow-rival        camera follows the rival ambulance
-##   --district            use the procedural blockout District instead of the map (implied by --scenario)
+##   --district            use the procedural blockout District instead of the map (implied by the ram scenarios)
 
 var district: District          ## District mode only.
 var map: MapStreamer            ## Map mode only.
 var map_surface: MapSurface
 var roads: RoadGraph            ## Map mode: road network (res://map/roads.json). F2 draws it.
-var spawn := {}                 ## Map mode: { position, rotation } from MapSurface.find_spawn().
+var nav: RoadNet                ## Roads, lanes, call sites, hospitals, minimap of the current world.
+var spawn := {}                 ## { position, rotation } of the player start.
 var ambulance: Ambulance
 var camera: ChaseCamera
 var hud: Hud
@@ -32,8 +33,8 @@ var cli := {}
 func _ready() -> void:
 	_parse_cli()
 	map = get_node_or_null("Map") as MapStreamer
-	if map and (cli.has("district") or cli.has("scenario") or map.manifest.is_empty()):
-		map.free()   # every --scenario relies on the District road graph
+	if map and (cli.has("district") or String(cli.get("scenario", "")).begins_with("ram") or map.manifest.is_empty()):
+		map.free()   # the ram scenarios are staged on the District's avenue
 		map = null
 	if map:
 		map_surface = map.get_node("Surface") as MapSurface
@@ -42,9 +43,15 @@ func _ready() -> void:
 		spawn = MapSurface.find_spawn(map, Vector2.INF, 4.0, roads)
 		if not spawn.ok:
 			push_warning("Map: no road cell with enough clearance found, spawning at the map center")
+		var mn := MapNet.new()
+		mn.setup(map, roads)
+		nav = mn
 	else:
 		district = District.new()
 		add_child(district)
+		spawn = {"position": district.player_start(), "rotation": 0.0}
+		nav = DistrictNet.new(district)
+	add_child(nav)
 
 	var skids := SkidMarks.new()
 	skids.z_index = 1
@@ -52,19 +59,18 @@ func _ready() -> void:
 
 	ambulance = Ambulance.new()
 	ambulance.skid_layer = skids
-	ambulance.position = _player_start()
-	ambulance.rotation = spawn.get("rotation", 0.0)
+	ambulance.position = spawn.position
+	ambulance.rotation = spawn.rotation
 	add_child(ambulance)
 	GameState.player = ambulance
 	if map:
 		map.target = ambulance
 		map_surface.track(ambulance)
-	else:
-		_spawn_traffic()
+	_spawn_traffic()
 
 	camera = ChaseCamera.new()
 	camera.target = ambulance
-	var bounds := MapSurface.map_rect(map) if map else Rect2(Vector2.ZERO, district.map_size)
+	var bounds := nav.bounds()
 	camera.limit_left = int(bounds.position.x)
 	camera.limit_top = int(bounds.position.y)
 	camera.limit_right = int(bounds.end.x)
@@ -74,21 +80,22 @@ func _ready() -> void:
 	ambulance.crashed.connect(func(impact: float, _at: Vector2) -> void:
 		camera.add_shake(impact * Tuning.shake_per_impact))
 
-	if district:
-		marker = CallMarker.new()
-		add_child(marker)
-		calls = CallManager.new()
-		calls.district = district
-		calls.ambulance = ambulance
-		calls.marker = marker
-		add_child(calls)
-	if district and Tuning.rival_enabled:
+	marker = CallMarker.new()
+	add_child(marker)
+	calls = CallManager.new()
+	calls.nav = nav
+	calls.ambulance = ambulance
+	calls.marker = marker
+	add_child(calls)
+	if Tuning.rival_enabled:
 		rival = Rival.new()
-		rival.district = district
+		rival.nav = nav
 		rival.calls = calls
 		rival.skids = skids
 		add_child(rival)
 		calls.rival = rival
+		if map:
+			map_surface.track(rival.body)
 
 	if cli.has("follow-rival") and rival:
 		camera.target = rival.body   # debug: watch the rival
@@ -97,7 +104,7 @@ func _ready() -> void:
 	hud.ambulance = ambulance
 	hud.calls = calls
 	hud.rival = rival
-	hud.district = district
+	hud.nav = nav
 	hud.roads = roads
 	hud.traffic = traffic
 	add_child(hud)
@@ -115,29 +122,26 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_car"):
-		ambulance.reset_to(_player_start(), spawn.get("rotation", 0.0))
+		ambulance.reset_to(spawn.position, spawn.rotation)
 		camera.snap()
 	elif event.is_action_pressed("quit"):
 		get_tree().quit()
-
-
-func _player_start() -> Vector2:
-	return spawn.position if map else district.player_start()
 
 
 func _spawn_traffic() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
 	var tries := 0
+	var max_d := nav.traffic_radius * 0.9 if nav.traffic_radius < INF else INF
 	while traffic.size() < Tuning.traffic_count and tries < 1000:
 		tries += 1
-		var a := district.random_node(rng)
-		var ns := district.neighbors_of(a)
-		var b := ns[rng.randi() % ns.size()]
+		var key := nav.random_lane(rng, ambulance.position, 80.0, max_d)
+		if key.is_empty():
+			continue
 		var car := TrafficCar.new()
 		var r := rng.randf()
 		car.kind = TrafficCar.Kind.MICROBUS if r < 0.15 else (TrafficCar.Kind.TAXI if r < 0.45 else TrafficCar.Kind.CAR)
-		car.setup(district, a, b, rng.randf_range(0.2, 0.8), rng.randi() % 2)
+		car.setup(nav, key, key.get("along", rng.randf_range(0.2, 0.8)), rng.randi() % 2)
 		var ok := car.position.distance_to(ambulance.position) > 80.0
 		for other in traffic:
 			if other.position.distance_to(car.position) < 36.0:

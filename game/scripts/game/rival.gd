@@ -9,7 +9,7 @@ enum State { AT_BASE, REACTING, RACING, LOADING, TO_HOSPITAL, RETURNING }
 const NAME := "Ambulancias Ángel"
 const SHORT := "Ángel"
 
-var district: District
+var nav: RoadNet
 var calls: CallManager
 var skids: SkidMarks
 var body: Ambulance
@@ -24,13 +24,11 @@ var _timer := 0.0
 
 
 func _ready() -> void:
-	pilot = Autopilot.new(RoadNavigator.new(district))
+	pilot = Autopilot.new(nav)
 	pilot.cruise_speed = Tuning.rival_cruise_speed
 	pilot.corner_speed = Tuning.rival_corner_speed
-	# Base: a street spot near the north-west corner of the district.
-	var a := district.node_pos(Vector2i(0, 5))
-	var b := district.node_pos(Vector2i(1, 5))
-	base_point = a.lerp(b, 0.5) + Vector2(0, 9)
+	var base := nav.rival_base()
+	base_point = base.position
 
 	body = Ambulance.new()
 	body.is_player = false
@@ -39,6 +37,7 @@ func _ready() -> void:
 	body.skid_layer = skids
 	body.ai = pilot
 	body.position = base_point
+	body.rotation = base.rotation
 	add_child(body)
 
 	calls.dispatched.connect(_on_dispatched)
@@ -106,7 +105,7 @@ func _physics_process(delta: float) -> void:
 			_timer -= delta
 			if _timer <= 0.0:
 				state = State.TO_HOSPITAL
-				pilot.go_to(body.global_position, district.hospital_bay + Vector2(34, 0))
+				pilot.go_to(body.global_position, nav.nearest_hospital(body.global_position, "rival_bay").rival_bay)
 				body.set_siren(true)
 		State.TO_HOSPITAL:
 			if pilot.arrived(body, Tuning.arrival_radius):
@@ -127,7 +126,7 @@ func _go_home() -> void:
 	pilot.go_to(body.global_position, base_point)
 
 
-## Badly stuck and out of the player's sight: put it back on the nearest intersection.
+## Badly stuck and out of the player's sight: put it back on the nearest road, facing its destination.
 func _unstick() -> void:
 	if pilot.stuck_time < Tuning.rival_respawn_after or not pilot.has_route():
 		return
@@ -135,7 +134,10 @@ func _unstick() -> void:
 	if p and p.global_position.distance_to(body.global_position) < 400.0:
 		return
 	var dest := pilot.destination()
-	var node_pos := pilot.nav.nearest_node_pos(body.global_position)
-	body.reset_to(node_pos, (dest - node_pos).angle())
-	pilot.go_to(node_pos, dest)
+	var road := nav.nearest_road_point(body.global_position)
+	var rot: float = road.rotation
+	if not road.get("oneway", false) and Vector2.RIGHT.rotated(rot).dot(dest - road.position) < 0.0:
+		rot += PI
+	body.reset_to(road.position, rot)
+	pilot.go_to(road.position, dest)
 	pilot.stuck_time = 0.0

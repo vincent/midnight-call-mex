@@ -50,14 +50,28 @@ The game starts on a real city map generated from OpenStreetMap (Tlalpan, CDMX) 
 - F1 also shows nearby POI names, the nearest health / fuel / food POI and the road under the ambulance.
   F2 draws the road graph (edges by class, oneway arrows, junctions, signals).
 - Spawn: the road point nearest the map center that is mid-block on a graph edge, facing its travel direction.
-- Traffic, calls and the rival still use the blockout district road graph, so they only run there:
-  `godot -- --district` (every `--scenario` uses the district automatically).
+- Gameplay (traffic, calls, the rival, hospitals, the HUD minimap) only talks to a `RoadNet`
+  (`scripts/game/road_net.gd`): `MapNet` on the city map, `DistrictNet` on the blockout District
+  (`godot -- --district`, still used by the `ram` / `ram-rival` scenarios).
+  - **Calls** come from named streets 88-600 m (straight line) from the ambulance: stop at the right-hand curb,
+    the patient lies on the sidewalk.
+  - **Hospitals**: `health` POIs whose value is `hospital` (no clinics, vets, dentists or psychiatric
+    hospitals), each with an ambulance bay on the nearest non-motorway road. A patient goes to the one with the
+    shortest drive. Roof cross + "URGENCIAS" and a hatched bay mark them in the world, red crosses on the minimap.
+  - **Traffic** follows the graph's lanes (from `width_m` / `lanes`, right-hand side, oneways respected), turns at
+    random (straight on more likely), and lives in a ~275 m bubble around the player: cars left behind reappear
+    out of view ahead of you.
+  - **The rival** waits ~200 m from the spawn and races you on the graph.
+  - Everything is restricted to the largest strongly connected part of the graph, so every route exists.
+  - **Minimap**: the roads within ~300 m around the ambulance (north up); the objective and the rival are pinned
+    to its border when off it.
 
 ```sh
 cd game
 godot --headless --script res://tests/test_map.gd         # map data, import settings, class ids, spawn, POIs
 godot --headless --script res://tests/test_map_drive.gd   # ambulance vs buildings, surface slowdown
 godot --headless --script res://tests/test_roads.gd       # road graph vs collision grid, spawn, routing
+godot --headless --script res://tests/test_map_gameplay.gd  # hospitals, call sites, routes, traffic lanes, minimap
 godot --headless -- --autodrive --quit-after=1800         # scripted drive on the map
 ```
 
@@ -72,10 +86,12 @@ Every gameplay value (speed, grip, drift, damage, camera, traffic) is in
 cd game
 # 2-minute scripted drive + report (speed, drift, crashes, traffic jams)
 godot --headless -- --autodrive --quit-after=7200
+# Every scenario runs on the city map except ram / ram-rival (District). Add --district for the District.
 # Ramming test: push a parked car, report crash events, jitter, spin, camera shake
 godot --headless -- --scenario=ram --quit-after=360
-# Full gameplay: bot drives the ambulance for real (route-following) and races the rival
-godot --headless -- --scenario=preview --quit-after=14400
+# Full gameplay: bot drives the ambulance for real (route-following) and races the rival.
+# On the city map, trips are ~1-2 km each way: give it time (6 min here). BOT_TRACE=1 prints its progress.
+godot --headless -- --scenario=preview --quit-after=21600
 # Idle player: the rival should take every call
 godot --headless -- --scenario=idle --quit-after=7200
 # Ram the parked rival (ambulance-vs-ambulance collisions)

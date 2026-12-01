@@ -32,6 +32,8 @@ var _hospital_wait := 0.0
 var _route_state := -1
 var _cpr_offset := 0.0
 var _planned_note := -1.0
+var _phys_sum := 0.0   ## Physics process time (s), summed over frames, for the report.
+var _phys_max := 0.0
 
 
 func _ready() -> void:
@@ -40,7 +42,7 @@ func _ready() -> void:
 	amb.crashed.connect(func(i: float, _a: Vector2) -> void:
 		_crashes += 1
 		if scenario != "":
-			print("  crash frame %d impact %.0f" % [_frames, i]))
+			print("  crash frame %d impact %.0f %s at %s speed %.0f" % [_frames, i, _crash_kind(amb), amb.global_position.round(), amb.forward_speed]))
 	for car: TrafficCar in main.traffic:
 		_traffic_start.append(car.global_position)
 	if scenario.begins_with("call") or scenario == "preview" or scenario == "idle":
@@ -55,12 +57,23 @@ func _ready() -> void:
 	elif scenario == "ram":
 		_ram_car = main.traffic[0]
 		_ram_car.parked = true
-		_ram_car.setup(main.district, Vector2i(1, 3), Vector2i(2, 3), 0.0, 1)
+		_ram_car.setup(main.nav, {"a": Vector2i(1, 3), "b": Vector2i(2, 3)}, 0.0, 1)
 	if _ram_car:
 		_ram_car.global_position = amb.global_position + Vector2(120, 0)
 		_ram_car.rotation = 0.0
 		_ram_car.reset_physics_interpolation()
 		_car_last_rot = _ram_car.rotation
+
+
+## Debug: what the ambulance just hit (a vehicle touching it, or the world).
+func _crash_kind(amb: Ambulance) -> String:
+	for n in get_tree().get_nodes_in_group("ambulances"):
+		if n != amb and (n as Node2D).global_position.distance_to(amb.global_position) < 26.0:
+			return "ambulance"
+	for car: TrafficCar in main.traffic:
+		if car.global_position.distance_to(amb.global_position) < 24.0:
+			return "car"
+	return "wall"
 
 
 func _physics_process(delta: float) -> void:
@@ -76,6 +89,13 @@ func _physics_process(delta: float) -> void:
 		_measure_ram()
 	elif drive:
 		_scripted_input()
+	var phys := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+	_phys_sum += phys
+	if _frames > 60:
+		_phys_max = maxf(_phys_max, phys)
+		if phys > 0.03 and OS.has_environment("BOT_TRACE"):
+			print("  [f%d] slow physics frame %.1f ms (call %s, rival %s)" % [_frames, phys * 1000.0,
+				CallManager.State.keys()[main.calls.state], Rival.State.keys()[main.rival.state] if main.rival else "-"])
 	_distance += amb.global_position.distance_to(_last_pos)
 	_last_pos = amb.global_position
 	_max_speed = maxf(_max_speed, amb.forward_speed)
@@ -137,7 +157,7 @@ func _report() -> void:
 	print("clock: %s" % GameState.clock_text())
 	if main.rival:
 		print("rival: wins %d, losses %d, state %s, damage %.0f" % [main.rival.wins, main.rival.losses, Rival.State.keys()[main.rival.state], main.rival.body.damage])
-	print("frames: %d (%.1f s)" % [_frames, _t])
+	print("frames: %d (%.1f s)  physics time avg %.2f ms, max %.1f ms" % [_frames, _t, _phys_sum / maxi(1, _frames) * 1000.0, _phys_max * 1000.0])
 	print("distance: %.0f px  max speed: %.0f px/s (%.0f km/h)" % [_distance, _max_speed, Tuning.kmh(_max_speed)])
 	print("drift time: %.2f s  crashes: %d  damage: %.1f" % [_drift_time, _crashes, amb.damage])
 	print("final pos: %s  siren: %s" % [amb.global_position, amb.siren_on])
@@ -202,7 +222,7 @@ func _call_bot(delta: float) -> void:
 			_hospital_wait += delta
 			if _hospital_wait > 1.0:
 				_hospital_wait = 0.0
-				amb.reset_to(main.district.hospital_bay)
+				amb.reset_to(cm.target_position())
 				(main.camera as ChaseCamera).snap()
 
 
@@ -212,9 +232,10 @@ func _preview_bot(_delta: float) -> void:
 	var cm: CallManager = main.calls
 	var amb: Ambulance = main.ambulance
 	if OS.has_environment("BOT_TRACE") and _frames % 150 == 0:
-		print("  [f%d] bot pos %s speed %.0f state %s wp %d/%d" % [_frames, amb.global_position.round(), amb.forward_speed, CallManager.State.keys()[cm.state], amb.ai.wp if amb.ai else -1, amb.ai.route.size() if amb.ai else -1])
+		print("  [f%d] bot pos %s speed %.0f state %s wp %d/%d perf %.2f surface %.2f %s" % [_frames, amb.global_position.round(), amb.forward_speed, CallManager.State.keys()[cm.state], amb.ai.wp if amb.ai else -1, amb.ai.route.size() if amb.ai else -1, amb.performance(), main.map_surface.factor_of(amb) if main.map else 1.0, main.map.class_name_at(amb.global_position) if main.map else ""])
 	if amb.ai == null:
-		amb.ai = Autopilot.new(RoadNavigator.new(main.district))
+		amb.ai = Autopilot.new(main.nav)
+		amb.ai.avoid_traffic = true   # a decent human slows down behind cars (the rival does not)
 	if cm.state == CallManager.State.TREATING:
 		var mg := cm.minigame
 		if mg and not mg.is_done():

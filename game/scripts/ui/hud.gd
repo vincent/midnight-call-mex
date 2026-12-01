@@ -10,12 +10,13 @@ const MINIMAP := Rect2(394, 4, 82, 82)
 var ambulance: Ambulance
 var calls: CallManager
 var rival: Rival
-var district: District
-var roads: RoadGraph   ## Map mode only.
+var nav: RoadNet
+var roads: RoadGraph   ## Map mode only (debug panel: road under the ambulance).
 var traffic: Array[TrafficCar] = []
 var show_debug := false
 
 var _panel: Control
+var _minimap: Control  ## Clips the minimap.
 var _font: Font
 var _radio_es := ""
 var _radio_en := ""
@@ -36,6 +37,13 @@ func _ready() -> void:
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_panel)
 	_panel.draw.connect(_draw_hud)
+	_minimap = Control.new()
+	_minimap.position = MINIMAP.position
+	_minimap.size = MINIMAP.size
+	_minimap.clip_contents = true
+	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_minimap)
+	_minimap.draw.connect(_draw_minimap)
 	if calls:
 		calls.radio.connect(_on_radio)
 		calls.toast.connect(_on_toast)
@@ -66,6 +74,9 @@ func _process(delta: float) -> void:
 		_toasts.pop_front()
 	_shown_money = move_toward(_shown_money, GameState.money, maxf(400.0, absf(GameState.money - _shown_money) * 3.0) * delta)
 	_panel.queue_redraw()
+	_minimap.visible = nav != null and ambulance != null and not (calls and calls.state == CallManager.State.TREATING)
+	if _minimap.visible:
+		_minimap.queue_redraw()
 
 
 func _text(at: Vector2, s: String, size := 10, color := Color.WHITE, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
@@ -85,8 +96,8 @@ func _draw_hud() -> void:
 		_draw_radio()
 		_draw_toasts()
 		_draw_target_arrow()   # last, so the radio box never hides it
-	if district:
-		_draw_minimap()
+	if nav:
+		_panel.draw_rect(MINIMAP.grow(2.0), Color(0, 0, 0, 0.7))
 	_text(Vector2(6, 266), "WASD drive · brake+steer drift · SPACE siren / CPR · R reset · F1 debug", 7, Color("#7a7a86"))
 	if show_debug:
 		_draw_debug()
@@ -135,7 +146,7 @@ func _draw_objective() -> void:
 			lines = [["→ Paciente: " + calls.address, Color("#ff8a96")], second]
 		CallManager.State.TO_HOSPITAL:
 			lines = [
-				["→ " + District.HOSPITAL_NAME, Color("#8ad8ff")],
+				["→ " + _short(calls.hospital.name, 34), Color("#8ad8ff")],
 				["%d m  ·  %s" % [_meters(calls.target_position()), "CRÍTICO" if calls.is_critical() else "estable"],
 					Color("#ff9a40") if calls.is_critical() else Color("#bbbbbb")]]
 	var h := 6.0 + lines.size() * 10.0
@@ -210,28 +221,31 @@ func _draw_toasts() -> void:
 		_text(Vector2(104, y), t.text, 9, Color(t.color, alpha), 290, HORIZONTAL_ALIGNMENT_CENTER)
 
 
+## Minimap: background from the RoadNet (whole District, or the city around the player), then the objective,
+## the rival and the player. Markers outside it are pinned to its border.
 func _draw_minimap() -> void:
-	var p := _panel
-	var m := MINIMAP
-	var s := minf(m.size.x / district.map_size.x, m.size.y / district.map_size.y)
-	var off := m.position + (m.size - district.map_size * s) * 0.5
-	p.draw_rect(m.grow(2.0), Color(0, 0, 0, 0.7))
-	p.draw_rect(Rect2(off, district.map_size * s), Color("#3a3a46"))
-	for r in district.block_rects:
-		p.draw_rect(Rect2(off + r.position * s, r.size * s), Color("#16161c"))
-	p.draw_rect(Rect2(off + district.hospital_rect.position * s, district.hospital_rect.size * s), Color("#1f4a5a"))
-	p.draw_rect(Rect2(off + district.hospital_rect.get_center() * s - Vector2(1, 3), Vector2(2, 6)), Color("#e03a3a"))
-	p.draw_rect(Rect2(off + district.hospital_rect.get_center() * s - Vector2(3, 1), Vector2(6, 2)), Color("#e03a3a"))
+	var m := _minimap
+	var xf := nav.draw_minimap(m, MINIMAP.size, ambulance.global_position)
+	var inner := Rect2(Vector2(3, 3), MINIMAP.size - Vector2(6, 6))
 	if calls and calls.has_target() and fmod(Time.get_ticks_msec() / 300.0, 2.0) < 1.4:
 		var c := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
-		p.draw_circle(off + calls.target_position() * s, 3.0, c)
+		m.draw_circle(_pin(xf * calls.target_position(), inner), 3.0, c)
 	if rival:
-		var r := off + rival.body.global_position * s
-		var rf := Vector2.RIGHT.rotated(rival.body.rotation)
-		p.draw_colored_polygon(PackedVector2Array([r + rf * 4.0, r - rf * 3.0 + rf.orthogonal() * 3.0, r - rf * 3.0 - rf.orthogonal() * 3.0]), Color("#5a8aff"))
-	var a := off + ambulance.global_position * s
-	var f := Vector2.RIGHT.rotated(ambulance.rotation)
-	p.draw_colored_polygon(PackedVector2Array([a + f * 4.0, a - f * 3.0 + f.orthogonal() * 3.0, a - f * 3.0 - f.orthogonal() * 3.0]), Color.WHITE)
+		_arrow(m, _pin(xf * rival.body.global_position, inner), rival.body.rotation, Color("#5a8aff"))
+	_arrow(m, xf * ambulance.global_position, ambulance.rotation, Color.WHITE)
+
+
+func _pin(p: Vector2, r: Rect2) -> Vector2:
+	return p.clamp(r.position, r.end)
+
+
+func _arrow(c: CanvasItem, at: Vector2, rot: float, color: Color) -> void:
+	var f := Vector2.RIGHT.rotated(rot)
+	c.draw_colored_polygon(PackedVector2Array([at + f * 4.0, at - f * 3.0 + f.orthogonal() * 3.0, at - f * 3.0 - f.orthogonal() * 3.0]), color)
+
+
+func _short(s: String, n: int) -> String:
+	return s if s.length() <= n else s.substr(0, n - 1) + "…"
 
 
 ## Road under the ambulance (debug panel): name, class, speed limit, oneway.

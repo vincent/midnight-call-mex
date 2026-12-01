@@ -10,12 +10,13 @@ signal resolved(player_won: bool)         ## The race to the patient is over.
 
 enum State { WAITING, TO_PATIENT, TREATING, TO_HOSPITAL }
 
-var district: District
+var nav: RoadNet
 var ambulance: Ambulance
 var marker: CallMarker
 
 var state := State.WAITING
-var site := {}                  ## Current call site (see District.call_sites).
+var site := {}                  ## Current call site (see RoadNet.random_call_site).
+var hospital := {}              ## Where the current patient goes (see RoadNet.hospitals).
 var situation := {}             ## { es, en }
 var address := ""
 var call_time_left := 0.0       ## Before another ambulance takes the call.
@@ -52,7 +53,7 @@ func has_target() -> bool:
 
 
 func target_position() -> Vector2:
-	return site.street if state == State.TO_PATIENT else district.hospital_bay
+	return site.street if state == State.TO_PATIENT else hospital.bay
 
 
 func is_critical() -> bool:
@@ -79,7 +80,7 @@ func _physics_process(delta: float) -> void:
 			patient_health -= drain * delta
 			if patient_health <= 0.0:
 				_patient_died()
-			elif _arrived(district.hospital_bay):
+			elif _arrived(hospital.bay):
 				_deliver()
 
 
@@ -89,11 +90,11 @@ func _arrived(p: Vector2) -> bool:
 
 
 func _new_call() -> void:
-	var far: Array[Dictionary] = []
-	for s in district.call_sites:
-		if s.street.distance_to(ambulance.global_position) > Tuning.call_min_distance:
-			far.append(s)
-	site = far.pick_random() if not far.is_empty() else district.call_sites.pick_random()
+	site = nav.random_call_site(ambulance.global_position, Tuning.call_min_distance, Tuning.call_max_distance)
+	if site.is_empty():
+		push_warning("CallManager: no call site found, retrying")
+		_wait = 1.0
+		return
 	situation = _situations.pick_random()
 	address = "%s %d" % [site.street_name, randi_range(3, 180)]
 	var dist := ambulance.global_position.distance_to(site.street)
@@ -133,16 +134,17 @@ func _on_treatment_done(health: float) -> void:
 		return
 	patient_health = health
 	transport_time = 0.0
-	par_time = site.street.distance_to(district.hospital_bay) / Tuning.par_speed + Tuning.par_slack
-	marker.show_hospital(district.hospital_bay)
+	hospital = nav.nearest_hospital(site.street)
+	par_time = nav.route_length(site.street, hospital.bay) / Tuning.par_speed + Tuning.par_slack
+	marker.show_hospital(hospital.bay)
 	state = State.TO_HOSPITAL
 	Sfx.play("radio", -6.0)
 	if is_critical():
-		radio.emit("¡Paciente crítico! Vamos al %s, ¡pícale!" % District.HOSPITAL_NAME,
-			"Critical patient! To %s, step on it!" % District.HOSPITAL_NAME)
+		radio.emit("¡Paciente crítico! Vamos al %s, ¡pícale!" % hospital.name,
+			"Critical patient! To %s, step on it!" % hospital.name)
 	else:
-		radio.emit("Paciente estable a bordo. Rumbo al %s." % District.HOSPITAL_NAME,
-			"Stable patient on board. Heading to %s." % District.HOSPITAL_NAME)
+		radio.emit("Paciente estable a bordo. Rumbo al %s." % hospital.name,
+			"Stable patient on board. Heading to %s." % hospital.name)
 
 
 func _deliver() -> void:

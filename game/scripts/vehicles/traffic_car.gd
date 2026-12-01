@@ -1,8 +1,9 @@
 class_name TrafficCar
 extends CharacterBody2D
-## Lane-following traffic on the district road graph.
+## Lane-following traffic on the world's RoadNet (District grid or city RoadGraph).
 ## Drives on the right, picks a random turn at each intersection, stops when something is ahead,
 ## honks and nudges forward when blocked too long, and reacts (badly) to the siren.
+## On a big map (RoadNet.traffic_radius), cars that fall too far behind the player reappear around them.
 
 enum Kind { CAR, TAXI, MICROBUS }
 enum Reaction { NONE, YIELD, FREEZE, IGNORE }
@@ -10,19 +11,21 @@ enum Reaction { NONE, YIELD, FREEZE, IGNORE }
 const CAR_COLORS := [Color("#7a2b35"), Color("#2c4a72"), Color("#bdb7a6"), Color("#3a3a43"), Color("#5f7035"), Color("#8a6a2a")]
 
 var kind := Kind.CAR
-var district: District
+var nav: RoadNet
 var cruise_speed := 70.0
 var mass := 1.0
 var speed := 0.0
 var reaction := Reaction.NONE
 var parked := false   ## Test helper: stays put (still reacts to being hit).
 
-var _from := Vector2i.ZERO
-var _to := Vector2i.ZERO
+var _key := {}          ## Current lane key (see RoadNet).
 var _lane := 0
-var _dir := Vector2.RIGHT
+var _dir := Vector2.RIGHT   ## Direction of the current waypoint segment.
+var _prev := Vector2.ZERO   ## Previous waypoint (start of the current segment).
 var _offset := 10.0
 var _waypoints: Array[Vector2] = []
+var _respawn_wait := 0.0
+var _rng := RandomNumberGenerator.new()
 var _pull := 0.0
 var _siren_timer := 0.0
 var _blocked_time := 0.0
@@ -40,17 +43,33 @@ var _size := Vector2(18, 10)
 var _ahead: ShapeCast2D
 
 
-## Place the car on segment a→b, `along` = 0..1 of the way, before adding it to the tree.
-func setup(d: District, a: Vector2i, b: Vector2i, along: float, lane: int) -> void:
-	district = d
+## Place the car on lane key `key` (see RoadNet), `along` = 0..1 of the way, before adding it to the tree.
+func setup(n: RoadNet, key: Dictionary, along: float, lane: int) -> void:
+	nav = n
 	_lane = lane
-	_set_segment(a, b, false)
-	var start := d.node_pos(a) + _dir.rotated(PI / 2.0) * _offset
-	position = start.lerp(_waypoints[-1], along)
+	_key = key
+	var path := nav.lane_path(key, lane)
+	_offset = path.offset
+	var pts: PackedVector2Array = path.points
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	var left := clampf(along, 0.0, 1.0) * total
+	var i := 0
+	while i < pts.size() - 2 and left > pts[i].distance_to(pts[i + 1]):
+		left -= pts[i].distance_to(pts[i + 1])
+		i += 1
+	_dir = (pts[i + 1] - pts[i]).normalized() if pts.size() > 1 else Vector2.RIGHT
+	position = pts[i] + _dir * left
+	_prev = position
+	_waypoints.clear()
+	for k in range(i + 1, pts.size()):
+		_waypoints.append(pts[k])
 	rotation = _dir.angle()
 
 
 func _ready() -> void:
+	_rng.randomize()
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
 	collision_layer = 4
 	collision_mask = 1 | 2 | 4 | 8
@@ -132,16 +151,25 @@ func _physics_process(delta: float) -> void:
 			_bump_spin = 0.0
 		return
 
+	if _respawn_wait > 0.0:   # a respawn failed: retry a bit later
+		_respawn_wait -= delta
+		if _respawn_wait <= 0.0:
+			_respawn()
+		return
+	if GameState.player and nav.traffic_radius < INF and _far_from_player(nav.traffic_radius):
+		_respawn()
+		return
 	_update_siren(delta)
-	if _waypoints.is_empty():
-		_next_segment()
+	if _waypoints.is_empty() and not _next_segment():
+		return
 	var target := _waypoints[0] + _dir.rotated(PI / 2.0) * _pull
 	var to_t := target - position
 	# Reached, or already past it (e.g. after being shoved)?
 	if to_t.length() < maxf(speed * delta, 1.0) + 1.5 or to_t.dot(_dir) < -2.0:
-		_waypoints.pop_front()
+		_prev = _waypoints.pop_front()
 		if _waypoints.is_empty():
 			_next_segment()
+		_update_dir()
 		return
 
 	var target_speed := cruise_speed
@@ -191,29 +219,32 @@ func _physics_process(delta: float) -> void:
 		_stuck_time += delta
 	else:
 		_stuck_time = 0.0
-	if _stuck_time > 8.0 and _far_from_player(320.0):
+	if _stuck_time > 8.0 and _far_from_player(nav.traffic_respawn_min):
 		_respawn()
 
 
-func _set_segment(a: Vector2i, b: Vector2i, with_entry: bool) -> void:
-	_from = a
-	_to = b
-	_dir = (district.node_pos(b) - district.node_pos(a)).normalized()
-	_offset = district.lane_offset(a, b, _lane)
-	var right := _dir.rotated(PI / 2.0)
-	var horizontal := a.y == b.y
-	_waypoints.clear()
-	if with_entry:
-		_waypoints.append(district.node_pos(a) + right * _offset + _dir * district.cross_half(a, horizontal))
-	_waypoints.append(district.node_pos(b) + right * _offset - _dir * district.cross_half(b, horizontal))
+## Append the next lane's waypoints (random turn). False at a dead end (the car is moved elsewhere).
+func _next_segment() -> bool:
+	var key := nav.next_lane(_key)
+	if key.is_empty():
+		_respawn()
+		return false
+	_key = key
+	var path := nav.lane_path(key, _lane)
+	_offset = path.offset
+	for p: Vector2 in path.points:
+		var last := _waypoints[-1] if not _waypoints.is_empty() else _prev
+		if p.distance_to(last) > 1.5:
+			_waypoints.append(p)
+	if _waypoints.is_empty():
+		_respawn()
+		return false
+	return true
 
 
-func _next_segment() -> void:
-	var options := district.neighbors_of(_to)
-	options.erase(_from)
-	if options.is_empty():
-		options = [_from]
-	_set_segment(_to, options[randi() % options.size()], true)
+func _update_dir() -> void:
+	if not _waypoints.is_empty() and _waypoints[0].distance_to(_prev) > 0.01:
+		_dir = (_waypoints[0] - _prev).normalized()
 
 
 func _update_siren(delta: float) -> void:
@@ -256,20 +287,22 @@ func _far_from_player(dist: float) -> bool:
 	return GameState.player == null or position.distance_to(GameState.player.global_position) > dist
 
 
+## Move to a random lane out of the player's sight (and, on a big map, within the traffic bubble).
 func _respawn() -> void:
-	for i in 12:
-		var a := Vector2i(randi_range(0, District.BLOCKS_X), randi_range(0, District.BLOCKS_Y))
-		var ns := district.neighbors_of(a)
-		var b := ns[randi() % ns.size()]
-		var p := district.node_pos(a).lerp(district.node_pos(b), 0.5)
-		if not _far_from_player(0.0) and p.distance_to(GameState.player.global_position) < 320.0:
-			continue
-		setup(district, a, b, 0.5, _lane)
-		speed = 0.0
-		_stuck_time = 0.0
-		reaction = Reaction.NONE
-		reset_physics_interpolation()
+	var near: Vector2 = GameState.player.global_position if GameState.player else position
+	var max_d := nav.traffic_radius * 0.9 if nav.traffic_radius < INF else INF
+	var key := nav.random_lane(_rng, near, nav.traffic_respawn_min, max_d)
+	if key.is_empty():
+		_respawn_wait = 0.5   # try again soon
 		return
+	setup(nav, key, key.get("along", 0.5), _lane)
+	_respawn_wait = 0.0
+	speed = 0.0
+	_stuck_time = 0.0
+	_ghost = 0.0
+	collision_mask = 1 | 2 | 4 | 8
+	reaction = Reaction.NONE
+	reset_physics_interpolation()
 
 
 func _honk(chance: float) -> void:
