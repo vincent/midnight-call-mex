@@ -106,6 +106,7 @@ func _ready() -> void:
 	hud.rival = rival
 	hud.nav = nav
 	hud.roads = roads
+	hud.surface = map_surface
 	hud.traffic = traffic
 	add_child(hud)
 

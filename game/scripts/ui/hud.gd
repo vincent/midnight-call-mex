@@ -11,7 +11,8 @@ var ambulance: Ambulance
 var calls: CallManager
 var rival: Rival
 var nav: RoadNet
-var roads: RoadGraph   ## Map mode only (debug panel: road under the ambulance).
+var roads: RoadGraph   ## Map mode only (road name above the speed; debug panel: road under the ambulance).
+var surface: MapSurface   ## Map mode only (median / furniture blocking toggles in the footer).
 var traffic: Array[TrafficCar] = []
 var show_debug := false
 
@@ -23,6 +24,8 @@ var _radio_en := ""
 var _radio_t := 99.0
 var _toasts: Array[Dictionary] = []   ## { text, color, t }
 var _shown_money := 0.0
+var _road_name := ""
+var _road_t := 99.0   ## Time since _road_name was refreshed (nearest_edge is throttled).
 
 
 func _ready() -> void:
@@ -68,6 +71,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_radio_t += delta
+	_road_t += delta
+	if roads and ambulance and _road_t >= 0.25:
+		_road_t = 0.0
+		_road_name = _current_road_name()
 	for t in _toasts:
 		t.t += delta
 	while not _toasts.is_empty() and _toasts[0].t >= TOAST_TIME:
@@ -99,23 +106,38 @@ func _draw_hud() -> void:
 	if nav:
 		_panel.draw_rect(MINIMAP.grow(2.0), Color(0, 0, 0, 0.7))
 	_text(Vector2(6, 266), "WASD drive · brake+steer drift · SPACE siren / CPR · R reset · F1 debug", 7, Color("#7a7a86"))
+	if surface:
+		_text(Vector2(300, 266), "F3 medians %s · F4 furniture %s" % [_on_off(surface.medians_solid),
+			_on_off(surface.props_solid)], 7, Color("#7a7a86"), 174, HORIZONTAL_ALIGNMENT_RIGHT)
 	if show_debug:
 		_draw_debug()
 
 
 func _draw_vehicle_box() -> void:
 	var p := _panel
-	p.draw_rect(Rect2(4, 4, 96, 40), Color(0, 0, 0, 0.55))
-	_text(Vector2(9, 16), "%3d km/h" % int(Tuning.kmh(absf(ambulance.forward_speed))), 11)
-	_text(Vector2(9, 29), "DAMAGE", 8, Color("#bbbbbb"))
+	var y := _road_row()
+	if y > 0.0:
+		# Road name row on top; it may be wider than the box (street names are long), up to the money/clock.
+		var label := _road_name if _road_name != "" else "—"
+		var w := clampf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x + 10.0, 96.0, 178.0)
+		p.draw_rect(Rect2(4, 4, w, y), Color(0, 0, 0, 0.55))
+		_text(Vector2(9, 14), label, 8, Color("#e8dcb0"), w - 8.0)
+	p.draw_rect(Rect2(4, 4 + y, 96, 40), Color(0, 0, 0, 0.55))
+	_text(Vector2(9, 16 + y), "%3d km/h" % int(Tuning.kmh(absf(ambulance.forward_speed))), 11)
+	_text(Vector2(9, 29 + y), "DAMAGE", 8, Color("#bbbbbb"))
 	var frac := ambulance.damage / 100.0
-	p.draw_rect(Rect2(46, 23, 48, 5), Color("#222228"))
-	p.draw_rect(Rect2(46, 23, 48 * frac, 5), Color("#3fbf5f").lerp(Color("#e03a3a"), frac))
+	p.draw_rect(Rect2(46, 23 + y, 48, 5), Color("#222228"))
+	p.draw_rect(Rect2(46, 23 + y, 48 * frac, 5), Color("#3fbf5f").lerp(Color("#e03a3a"), frac))
 	var flash := fmod(Time.get_ticks_msec() / 250.0, 2.0) < 1.0
 	var siren_color := (Color("#ff4050") if flash else Color("#5080ff")) if ambulance.siren_on else Color("#666670")
-	_text(Vector2(9, 40), "SIRENA " + ("ON" if ambulance.siren_on else "off"), 8, siren_color)
+	_text(Vector2(9, 40 + y), "SIRENA " + ("ON" if ambulance.siren_on else "off"), 8, siren_color)
 	if ambulance.drifting:
-		_text(Vector2(64, 40), "DRIFT", 8, Color("#ffd040"))
+		_text(Vector2(64, 40 + y), "DRIFT", 8, Color("#ffd040"))
+
+
+## Height of the road name row above the vehicle box (map mode only, so the layout never jumps).
+func _road_row() -> float:
+	return 12.0 if roads else 0.0
 
 
 func _draw_money_clock() -> void:
@@ -151,15 +173,16 @@ func _draw_objective() -> void:
 					Color("#ff9a40") if calls.is_critical() else Color("#bbbbbb")]]
 	var h := 6.0 + lines.size() * 10.0
 	var w := 186.0
-	p.draw_rect(Rect2(4, 48, w, h + (10.0 if calls.state == CallManager.State.TO_HOSPITAL else 0.0)), Color(0, 0, 0, 0.55))
+	var y := _road_row()
+	p.draw_rect(Rect2(4, 48 + y, w, h + (10.0 if calls.state == CallManager.State.TO_HOSPITAL else 0.0)), Color(0, 0, 0, 0.55))
 	for i in lines.size():
-		_text(Vector2(8, 58 + i * 10), lines[i][0], 8, lines[i][1])
+		_text(Vector2(8, 58 + y + i * 10), lines[i][0], 8, lines[i][1])
 	if calls.state == CallManager.State.TO_HOSPITAL:
 		var hp := clampf(calls.patient_health / 100.0, 0.0, 1.0)
-		_text(Vector2(8, 78), "Paciente", 8, Color("#bbbbbb"))
-		p.draw_rect(Rect2(50, 72, 130, 5), Color("#222228"))
+		_text(Vector2(8, 78 + y), "Paciente", 8, Color("#bbbbbb"))
+		p.draw_rect(Rect2(50, 72 + y, 130, 5), Color("#222228"))
 		var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 120.0) if calls.is_critical() else 1.0
-		p.draw_rect(Rect2(50, 72, 130 * hp, 5), Color(Color("#e03a3a").lerp(Color("#3fbf5f"), hp), pulse))
+		p.draw_rect(Rect2(50, 72 + y, 130 * hp, 5), Color(Color("#e03a3a").lerp(Color("#3fbf5f"), hp), pulse))
 
 
 func _meters(world: Vector2) -> int:
@@ -246,6 +269,19 @@ func _arrow(c: CanvasItem, at: Vector2, rot: float, color: Color) -> void:
 
 func _short(s: String, n: int) -> String:
 	return s if s.length() <= n else s.substr(0, n - 1) + "…"
+
+
+func _on_off(v: bool) -> String:
+	return "ON" if v else "off"
+
+
+## Name of the road under the ambulance; "" when off-road or the road is unnamed.
+func _current_road_name() -> String:
+	var hit := roads.nearest_edge(ambulance.global_position)
+	if hit.is_empty() or Tuning.meters(hit.point.distance_to(ambulance.global_position)) > 12.0:
+		return ""
+	var n = roads.edges[hit.edge_id].name
+	return String(n) if n != null else ""
 
 
 ## Road under the ambulance (debug panel): name, class, speed limit, oneway.
