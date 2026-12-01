@@ -40,6 +40,12 @@ cd game
 godot --headless -- --autodrive --quit-after=7200
 # Ramming test: push a parked car, report crash events, jitter, spin, camera shake
 godot --headless -- --scenario=ram --quit-after=360
+# Full gameplay: bot drives the ambulance for real (route-following) and races the rival
+godot --headless -- --scenario=preview --quit-after=14400
+# Idle player: the rival should take every call
+godot --headless -- --scenario=idle --quit-after=7200
+# Ram the parked rival (ambulance-vs-ambulance collisions)
+godot --headless -- --scenario=ram-rival --quit-after=360
 # Call loop: teleports to each objective; "call" = perfect CPR, "call-bad" = random mashing
 godot --headless -- --scenario=call --quit-after=3600
 godot --headless -- --scenario=call-bad --quit-after=3000

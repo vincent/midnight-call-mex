@@ -71,6 +71,17 @@ var base_pay := 800
 var pay_per_health := 12.0            ## A 100 %-health patient adds $1,200.
 var max_time_bonus := 600
 
+# --- Rival ambulance (M3) -------------------------------------------------
+var rival_enabled := true
+var rival_reaction_min := 1.5     ## Seconds before the rival reacts to a dispatch.
+var rival_reaction_max := 4.0
+var rival_speed_mult := 0.92      ## Engine/top speed vs the player.
+var rival_cruise_speed := 200.0
+var rival_corner_speed := 85.0    ## Corners taken faster than the bot = more crashes.
+var rival_load_time := 3.0        ## Seconds loading the patient after winning a call.
+var rival_repair_rate := 3.0      ## Damage points repaired per second while at base.
+var rival_respawn_after := 8.0    ## Stuck this long and off-screen → teleported back on the road.
+
 # --- Traffic --------------------------------------------------------------
 var traffic_count := 28
 var traffic_speed := 70.0

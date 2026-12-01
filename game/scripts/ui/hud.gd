@@ -9,6 +9,7 @@ const MINIMAP := Rect2(394, 4, 82, 82)
 
 var ambulance: Ambulance
 var calls: CallManager
+var rival: Rival
 var district: District
 var traffic: Array[TrafficCar] = []
 var show_debug := false
@@ -119,11 +120,18 @@ func _draw_objective() -> void:
 		CallManager.State.WAITING:
 			lines = [["Esperando llamada… · Waiting for a call", Color("#9a9aa6")]]
 		CallManager.State.TO_PATIENT:
-			var urgent := calls.call_time_left < 15.0
-			lines = [
-				["→ Paciente: " + calls.address, Color("#ff8a96")],
-				["%d m  ·  %ds before another unit takes it" % [_meters(calls.target_position()), int(calls.call_time_left)],
-					Color("#ff5050") if urgent else Color("#bbbbbb")]]
+			var second: Array
+			if rival and rival.is_racing():
+				# Race indicator: red when the rival is closer to the patient than you.
+				var behind := rival.remaining_distance() < ambulance.global_position.distance_to(calls.target_position())
+				second = ["%d m  ·  %s" % [_meters(calls.target_position()), rival.status_text()],
+					Color("#ff5050") if behind else Color("#bbbbbb")]
+			else:
+				var urgent := calls.call_time_left < 15.0
+				var who := (rival.status_text() + " · ") if rival else ""
+				second = ["%d m  ·  %s%ds" % [_meters(calls.target_position()), who, int(calls.call_time_left)],
+					Color("#ff5050") if urgent else Color("#bbbbbb")]
+			lines = [["→ Paciente: " + calls.address, Color("#ff8a96")], second]
 		CallManager.State.TO_HOSPITAL:
 			lines = [
 				["→ " + District.HOSPITAL_NAME, Color("#8ad8ff")],
@@ -148,9 +156,17 @@ func _meters(world: Vector2) -> int:
 
 ## Arrow on the screen edge pointing to an off-screen target.
 func _draw_target_arrow() -> void:
+	if rival and rival.state == Rival.State.RACING:
+		_draw_edge_marker(rival.body.global_position, Color("#5a8aff"), "")
 	if not calls.has_target():
 		return
-	var screen := get_viewport().get_canvas_transform() * calls.target_position()
+	var color := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
+	_draw_edge_marker(calls.target_position(), color, "%d m" % _meters(calls.target_position()))
+
+
+## Arrow on the screen edge pointing to an off-screen world position.
+func _draw_edge_marker(world: Vector2, color: Color, label: String) -> void:
+	var screen := get_viewport().get_canvas_transform() * world
 	var inner := Rect2(14, 14, 452, 242)
 	if inner.has_point(screen):
 		return
@@ -160,12 +176,12 @@ func _draw_target_arrow() -> void:
 	var tx := (inner.end.x - center.x) / dir.x if dir.x > 0.0 else ((inner.position.x - center.x) / dir.x if dir.x < 0.0 else INF)
 	var ty := (inner.end.y - center.y) / dir.y if dir.y > 0.0 else ((inner.position.y - center.y) / dir.y if dir.y < 0.0 else INF)
 	var pos := center + dir * minf(tx, ty)
-	var color := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
 	var side := dir.orthogonal()
 	var pulse := 1.0 + 0.15 * sin(Time.get_ticks_msec() / 150.0)
 	var tip := pos + dir * 7.0 * pulse
 	_panel.draw_colored_polygon(PackedVector2Array([tip, pos - dir * 4.0 + side * 6.0, pos - dir * 4.0 - side * 6.0]), color)
-	var label := "%d m" % _meters(calls.target_position())
+	if label == "":
+		return
 	var lp := (pos - dir * 18.0).clamp(Vector2(4, 14), Vector2(440, 262))
 	_text(lp - Vector2(12, -3), label, 8, color)
 
@@ -208,6 +224,10 @@ func _draw_minimap() -> void:
 	if calls and calls.has_target() and fmod(Time.get_ticks_msec() / 300.0, 2.0) < 1.4:
 		var c := Color("#ff4a5a") if calls.state == CallManager.State.TO_PATIENT else Color("#5ad0ff")
 		p.draw_circle(off + calls.target_position() * s, 3.0, c)
+	if rival:
+		var r := off + rival.body.global_position * s
+		var rf := Vector2.RIGHT.rotated(rival.body.rotation)
+		p.draw_colored_polygon(PackedVector2Array([r + rf * 4.0, r - rf * 3.0 + rf.orthogonal() * 3.0, r - rf * 3.0 - rf.orthogonal() * 3.0]), Color("#5a8aff"))
 	var a := off + ambulance.global_position * s
 	var f := Vector2.RIGHT.rotated(ambulance.rotation)
 	p.draw_colored_polygon(PackedVector2Array([a + f * 4.0, a - f * 3.0 + f.orthogonal() * 3.0, a - f * 3.0 - f.orthogonal() * 3.0]), Color.WHITE)

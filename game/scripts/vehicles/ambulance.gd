@@ -1,15 +1,25 @@
 class_name Ambulance
 extends CharacterBody2D
-## Player ambulance with arcade top-down physics.
+## Ambulance with arcade top-down physics, driven by the player or by an Autopilot (rival).
 ## Velocity is split into forward and lateral parts; "grip" kills lateral speed.
 ## Brake + steer at speed = drift (low grip, sharper turn) — no separate handbrake button.
 ## The sprite points to +X.
 
 signal crashed(impact: float, at: Vector2)
 
+enum Livery { SAN_JUDAS, ANGEL }
+
 const LENGTH := 24.0
 const WIDTH := 12.0
+const LIVERIES := {
+	Livery.SAN_JUDAS: {"body": Color("#e9e6df"), "hood": Color("#d3cfc6"), "stripe": Color("#c8323c")},
+	Livery.ANGEL: {"body": Color("#e0c650"), "hood": Color("#c8ae3e"), "stripe": Color("#2a56c8")},
+}
 
+var is_player := true
+var livery := Livery.SAN_JUDAS
+var ai: Autopilot              ## When set, drives instead of the player input.
+var speed_mult := 1.0          ## Top speed / engine multiplier (rival handicap).
 var siren_on := false
 var damage := 0.0            ## 0..100. Reduces engine power and top speed.
 var drifting := false
@@ -21,19 +31,25 @@ var skid_layer: SkidMarks
 var _throttle := 0.0
 var _brake := 0.0
 var _flash := 0.0
+var _spin := 0.0             ## Angular velocity from being hit by another ambulance.
 var _crash_cooldown := 0.0
 var _last_wheels: Array = [null, null]
 var _contacts := {}   ## "collider_id:shape" -> seconds left before a touch counts as a new hit
 var _engine: AudioStreamPlayer
-var _siren: AudioStreamPlayer
+var _siren: Node             ## AudioStreamPlayer (player) or AudioStreamPlayer2D (rival)
 var _siren_glows: Array[Sprite2D] = []
 var _brake_glows: Array[Sprite2D] = []
 
 
 func _ready() -> void:
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
-	collision_layer = 2
-	collision_mask = 1 | 4 | 8   # world, traffic, rivals (M3)
+	add_to_group("ambulances")
+	if is_player:
+		collision_layer = 2
+		collision_mask = 1 | 4 | 8   # world, traffic, rivals
+	else:
+		collision_layer = 8
+		collision_mask = 1 | 2 | 4
 	z_index = 2
 
 	var cs := CollisionShape2D.new()
@@ -56,22 +72,33 @@ func _ready() -> void:
 		add_child(g)
 		_brake_glows.append(g)
 
-	_engine = AudioStreamPlayer.new()
-	_engine.stream = Sfx.stream("engine")
-	_engine.volume_db = -18.0
-	add_child(_engine)
-	_engine.play()
-	_siren = AudioStreamPlayer.new()
-	_siren.stream = Sfx.stream("siren")
-	_siren.volume_db = -12.0
+	if is_player:
+		_engine = AudioStreamPlayer.new()
+		_engine.stream = Sfx.stream("engine")
+		_engine.volume_db = -18.0
+		add_child(_engine)
+		_engine.play()
+		var s := AudioStreamPlayer.new()
+		s.stream = Sfx.stream("siren")
+		s.volume_db = -12.0
+		_siren = s
+	else:
+		var s := AudioStreamPlayer2D.new()   # heard only when close, panned left/right
+		s.stream = Sfx.stream("siren")
+		s.volume_db = -10.0
+		s.pitch_scale = 0.92                 # slightly different siren, easy to tell apart
+		s.max_distance = 700.0
+		_siren = s
 	add_child(_siren)
 
 
 func performance() -> float:
-	return 1.0 - (damage / 100.0) * Tuning.max_damage_perf_loss
+	return (1.0 - (damage / 100.0) * Tuning.max_damage_perf_loss) * speed_mult
 
 
 func set_siren(on: bool) -> void:
+	if on == siren_on:
+		return
 	siren_on = on
 	if on:
 		_siren.play()
@@ -83,12 +110,36 @@ func reset_to(pos: Vector2, rot := 0.0) -> void:
 	global_position = pos
 	rotation = rot
 	velocity = Vector2.ZERO
+	_spin = 0.0
 	_last_wheels = [null, null]
 	reset_physics_interpolation()
 
 
+func current_velocity() -> Vector2:
+	return velocity
+
+
+## Hit by another ambulance: velocity change + spin from an off-center impact.
+func hit(velocity_change: Vector2, at: Vector2, from: Node = null) -> void:
+	velocity += velocity_change
+	var r := at - global_position
+	_spin = clampf(_spin + r.cross(velocity_change) * Tuning.spin_per_hit * 0.5, -3.0, 3.0)
+	if from:
+		_contacts["%d:0" % from.get_instance_id()] = Tuning.contact_memory
+
+
+## Pushed by another ambulance in sustained contact.
+func push(carry_velocity: Vector2, from: Node = null) -> void:
+	var n := carry_velocity.normalized()
+	var along := velocity.dot(n)
+	if along < carry_velocity.length():
+		velocity += n * (carry_velocity.length() - along)
+	if from:
+		_contacts["%d:0" % from.get_instance_id()] = Tuning.contact_memory
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if input_enabled and event.is_action_pressed("action"):
+	if is_player and ai == null and input_enabled and event.is_action_pressed("action"):
 		set_siren(not siren_on)
 
 
@@ -97,7 +148,12 @@ func _physics_process(delta: float) -> void:
 	var steer := 0.0
 	_throttle = 0.0
 	_brake = 0.0
-	if input_enabled:
+	if ai != null:
+		var c := ai.update(self, delta)
+		_throttle = c.x
+		_brake = c.y
+		steer = c.z
+	elif input_enabled:
 		_throttle = Input.get_action_strength("gas")
 		_brake = Input.get_action_strength("brake")
 		steer = Input.get_axis("steer_left", "steer_right")
@@ -139,6 +195,8 @@ func _physics_process(delta: float) -> void:
 	# Rotate the body; velocity stays in world space, so a lateral component appears.
 	velocity = fwd * v_f + right * v_r
 	rotation += turn * delta
+	rotation += _spin * delta
+	_spin = move_toward(_spin, 0.0, 6.0 * delta)
 	fwd = transform.x
 	right = transform.y
 	v_f = velocity.dot(fwd)
@@ -152,7 +210,8 @@ func _physics_process(delta: float) -> void:
 	_handle_collisions(pre)
 	_update_skids()
 	_crash_cooldown -= delta
-	_engine.pitch_scale = 0.7 + absf(forward_speed) / t.max_speed * 1.5 + _throttle * 0.1
+	if _engine:
+		_engine.pitch_scale = 0.7 + absf(forward_speed) / t.max_speed * 1.5 + _throttle * 0.1
 
 
 ## Effects (damage, sound, sparks, shake) fire only on a *new* contact, or a very hard hit.
@@ -172,23 +231,31 @@ func _handle_collisions(pre: Vector2) -> void:
 		var recent := _contacts.has(key)
 		_contacts[key] = Tuning.contact_memory
 		var impact := maxf(0.0, -pre.dot(n))
-		if other is TrafficCar:
+		if other is TrafficCar or other is Ambulance:
 			var car := other as TrafficCar
+			var amb := other as Ambulance
 			var m1 := Tuning.ambulance_mass
-			var m2 := car.mass
+			var m2 := car.mass if car else Tuning.ambulance_mass
 			var v1n := pre.dot(-n)                        # my speed into the car
-			var v2n := car.current_velocity().dot(-n)     # its speed away from me
+			var v2n: float = other.current_velocity().dot(-n)   # its speed away from me
 			impact = maxf(0.0, v1n - v2n)                 # closing speed
 			if (not recent and impact > Tuning.min_hit_impact) or impact > Tuning.hard_hit_impact:
 				# Hit: 1D collision along the normal, with masses and restitution.
 				var dv := (1.0 + Tuning.car_restitution) * impact
 				velocity = pre + n * dv * m2 / (m1 + m2)
-				car.hit(-n * dv * m1 / (m1 + m2) * Tuning.ram_push, c.get_position())
+				var dv_other := -n * dv * m1 / (m1 + m2) * Tuning.ram_push
+				if car:
+					car.hit(dv_other, c.get_position())
+				else:
+					amb.hit(dv_other, c.get_position(), self)
 			else:
 				# Push: both move together at the shared (momentum-conserving) speed.
 				var v_common := (m1 * v1n + m2 * v2n) / (m1 + m2)
 				velocity = pre + n * (v1n - v_common)
-				car.push(-n * v_common * 1.03)
+				if car:
+					car.push(-n * v_common * 1.03)
+				else:
+					amb.push(-n * v_common * 1.03, self)
 				impact = 0.0
 		else:
 			# Godot doesn't cancel velocity on near head-on hits (no slide), so speed would
@@ -209,7 +276,12 @@ func _handle_collisions(pre: Vector2) -> void:
 	if worst > 25.0 and _crash_cooldown <= 0.0:
 		_crash_cooldown = 0.15
 		crashed.emit(worst, at)
-		Sfx.play("bump", linear_to_db(clampf(worst / 200.0, 0.15, 1.0)), randf_range(0.85, 1.15))
+		var vol := clampf(worst / 200.0, 0.15, 1.0)
+		if not is_player:
+			var p := GameState.player
+			vol *= 0.0 if p == null else clampf(1.0 - global_position.distance_to(p.global_position) / 400.0, 0.0, 1.0)
+		if vol > 0.02:
+			Sfx.play("bump", linear_to_db(vol), randf_range(0.85, 1.15))
 		Fx.sparks(at, get_parent(), int(clampf(worst / 10.0, 4.0, 24.0)))
 
 
@@ -236,14 +308,15 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var h := Vector2(LENGTH, WIDTH) * 0.5
+	var lv: Dictionary = LIVERIES[livery]
 	draw_rect(Rect2(-h + Vector2(1.5, 1.5), Vector2(LENGTH, WIDTH)), Color(0, 0, 0, 0.4))   # shadow
-	draw_rect(Rect2(-h, Vector2(LENGTH, WIDTH)), Color("#e9e6df"))                       # box body
-	draw_rect(Rect2(7, -5, 5, 10), Color("#d3cfc6"))                                    # cab hood
+	draw_rect(Rect2(-h, Vector2(LENGTH, WIDTH)), lv.body)                       # box body
+	draw_rect(Rect2(7, -5, 5, 10), lv.hood)                                    # cab hood
 	draw_rect(Rect2(5, -5, 2, 10), Color("#24334d"))                                    # windshield
-	draw_rect(Rect2(-12, -6, 17, 1), Color("#c8323c"))                                  # side stripes
-	draw_rect(Rect2(-12, 5, 17, 1), Color("#c8323c"))
-	draw_rect(Rect2(-7, -1, 6, 2), Color("#c8323c"))                                    # roof cross
-	draw_rect(Rect2(-5, -3, 2, 6), Color("#c8323c"))
+	draw_rect(Rect2(-12, -6, 17, 1), lv.stripe)                                  # side stripes
+	draw_rect(Rect2(-12, 5, 17, 1), lv.stripe)
+	draw_rect(Rect2(-7, -1, 6, 2), lv.stripe)                                    # roof cross
+	draw_rect(Rect2(-5, -3, 2, 6), lv.stripe)
 	# Light bar
 	var red_on := fmod(_flash * 4.0, 1.0) < 0.5
 	var red := Color("#ff3040") if siren_on and red_on else Color("#6a1c22")

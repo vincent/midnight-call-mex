@@ -19,7 +19,7 @@ var _crashes := 0
 var _last_pos := Vector2.ZERO
 var _traffic_start: Array[Vector2] = []
 var _traffic_late: Array[Vector2] = []   ## Snapshot 10 s before the end, to detect jams.
-var _ram_car: TrafficCar
+var _ram_car: Node2D
 var _contact_frame := -1
 var _p1 := Vector2.ZERO
 var _p2 := Vector2.ZERO
@@ -29,12 +29,7 @@ var _car_last_rot := 0.0
 var _shake_sum := 0.0
 var _pressed_note := -1.0
 var _hospital_wait := 0.0
-var _nav: RoadNavigator
-var _route := PackedVector2Array()
-var _wp := 0
 var _route_state := -1
-var _stuck := 0.0
-var _reverse := 0.0
 var _cpr_offset := 0.0
 var _planned_note := -1.0
 
@@ -48,16 +43,22 @@ func _ready() -> void:
 			print("  crash frame %d impact %.0f" % [_frames, i]))
 	for car: TrafficCar in main.traffic:
 		_traffic_start.append(car.global_position)
-	if scenario.begins_with("call") or scenario == "preview":
+	if scenario.begins_with("call") or scenario == "preview" or scenario == "idle":
 		process_mode = Node.PROCESS_MODE_ALWAYS   # keep playing the mini-game while the world is paused
 		var cm: CallManager = main.calls
 		cm.radio.connect(func(es: String, _en: String) -> void: print("  [f%d] RADIO: %s" % [_frames, es]))
 		cm.toast.connect(func(t: String, _c: Color) -> void: print("  [f%d] TOAST: %s" % [_frames, t]))
-	if scenario == "ram":
+	if scenario == "ram-rival":
+		scenario = "ram"
+		_ram_car = main.rival.body
+		main.rival.set_physics_process(false)   # parked, no AI
+	elif scenario == "ram":
 		_ram_car = main.traffic[0]
 		_ram_car.parked = true
 		_ram_car.setup(main.district, Vector2i(1, 3), Vector2i(2, 3), 0.0, 1)
+	if _ram_car:
 		_ram_car.global_position = amb.global_position + Vector2(120, 0)
+		_ram_car.rotation = 0.0
 		_ram_car.reset_physics_interpolation()
 		_car_last_rot = _ram_car.rotation
 
@@ -129,7 +130,10 @@ func _report() -> void:
 			moved += 1
 	print("=== AUTODRIVE REPORT ===")
 	print("money: %s  calls done: %d  lost: %d  last pay: %s" % [GameState.money_text(GameState.money), GameState.calls_done, GameState.calls_lost, main.calls.last_pay])
+	print("call state at end: %s  paused: %s" % [CallManager.State.keys()[main.calls.state], get_tree().paused])
 	print("clock: %s" % GameState.clock_text())
+	if main.rival:
+		print("rival: wins %d, losses %d, state %s, damage %.0f" % [main.rival.wins, main.rival.losses, Rival.State.keys()[main.rival.state], main.rival.body.damage])
 	print("frames: %d (%.1f s)" % [_frames, _t])
 	print("distance: %.0f px  max speed: %.0f px/s (%.0f km/h)" % [_distance, _max_speed, _max_speed * 0.5])
 	print("drift time: %.2f s  crashes: %d  damage: %.1f" % [_drift_time, _crashes, amb.damage])
@@ -140,7 +144,7 @@ func _report() -> void:
 			late += 1
 	for i in mini(traffic.size(), _traffic_late.size()):
 		if traffic[i].global_position.distance_to(_traffic_late[i]) <= 40.0:
-			print("  stuck car %d at %s, %.0f px from player, reaction %d" % [i, traffic[i].global_position, traffic[i].global_position.distance_to(amb.global_position), traffic[i].reaction])
+			print("  stuck car %d at %s, %.0f px from player, %.0f px from rival, reaction %d" % [i, traffic[i].global_position, traffic[i].global_position.distance_to(amb.global_position), traffic[i].global_position.distance_to(main.rival.body.global_position) if main.rival else -1.0, traffic[i].reaction])
 	print("traffic: %d cars, %d moved > 40 px overall, %d moving in the last 10 s" % [traffic.size(), moved, late])
 
 
@@ -201,13 +205,14 @@ func _call_bot(delta: float) -> void:
 
 ## Preview scenario: actually drives the ambulance (route on the road graph, right lane,
 ## slows for corners, reverses when stuck) and plays CPR like a decent human.
-func _preview_bot(delta: float) -> void:
+func _preview_bot(_delta: float) -> void:
 	var cm: CallManager = main.calls
 	var amb: Ambulance = main.ambulance
-	if _nav == null:
-		_nav = RoadNavigator.new(main.district)
+	if OS.has_environment("BOT_TRACE") and _frames % 150 == 0:
+		print("  [f%d] bot pos %s speed %.0f state %s wp %d/%d" % [_frames, amb.global_position.round(), amb.forward_speed, CallManager.State.keys()[cm.state], amb.ai.wp if amb.ai else -1, amb.ai.route.size() if amb.ai else -1])
+	if amb.ai == null:
+		amb.ai = Autopilot.new(RoadNavigator.new(main.district))
 	if cm.state == CallManager.State.TREATING:
-		_drive_inputs(0.0, 0.0, 0.0)
 		var mg := cm.minigame
 		if mg and not mg.is_done():
 			var nt := mg.next_note_time()
@@ -221,73 +226,11 @@ func _preview_bot(delta: float) -> void:
 				mg.press()
 		return
 	if not cm.has_target():
-		_drive_inputs(0.0, 0.6 if amb.forward_speed > 5.0 else 0.0, 0.0)
-		if amb.siren_on:
-			amb.set_siren(false)
+		amb.ai.clear()
+		amb.set_siren(false)
+		_route_state = -1
 		return
-	if not amb.siren_on:
-		amb.set_siren(true)
+	amb.set_siren(true)
 	if cm.state != _route_state:
 		_route_state = cm.state
-		_replan()
-	_follow_route(delta)
-
-
-func _replan() -> void:
-	var cm: CallManager = main.calls
-	_route = _nav.route((main.ambulance as Ambulance).global_position, cm.target_position())
-	_wp = 0
-
-
-func _follow_route(delta: float) -> void:
-	var amb: Ambulance = main.ambulance
-	var pos := amb.global_position
-	var last := _wp >= _route.size() - 1
-	var wp := _route[mini(_wp, _route.size() - 1)]
-	if not last:
-		var nxt := _route[_wp + 1]
-		var d := pos.distance_to(wp)
-		if d < 16.0 or (d < 60.0 and (pos - wp).dot((nxt - wp).normalized()) > 0.0):
-			_wp += 1
-			last = _wp >= _route.size() - 1
-			wp = _route[_wp]
-	var to := wp - pos
-	var dist := to.length()
-	var err := angle_difference(amb.rotation, to.angle())
-	var steer := clampf(err * 2.2, -1.0, 1.0)
-	var speed := amb.forward_speed
-	var target := 200.0
-	if last:
-		target = clampf(dist * 1.1, 0.0, 200.0)
-	else:
-		var turn := absf(angle_difference(to.angle(), (_route[_wp + 1] - wp).angle()))
-		if turn > 0.4:
-			target = lerpf(75.0, 200.0, clampf((dist - 30.0) / 150.0, 0.0, 1.0))
-	if absf(err) > 1.0:
-		target = minf(target, 60.0)
-	var gas := 1.0 if speed < target - 5.0 else (0.3 if speed < target else 0.0)
-	var brake := 1.0 if speed > target + 25.0 else 0.0
-	if brake > 0.0 and absf(steer) > 0.25:
-		brake = 0.25   # brake without drifting
-	# Unstick: reverse briefly, steering the other way.
-	if _reverse > 0.0:
-		_reverse -= delta
-		_drive_inputs(0.0, 1.0, -signf(err))
-		if _reverse <= 0.0:
-			_replan()
-		return
-	if gas > 0.5 and absf(speed) < 8.0:
-		_stuck += delta
-		if _stuck > 1.0:
-			_stuck = 0.0
-			_reverse = 0.8
-	else:
-		_stuck = 0.0
-	_drive_inputs(gas, brake, steer)
-
-
-func _drive_inputs(gas: float, brake: float, steer: float) -> void:
-	_press("gas", gas)
-	_press("brake", brake)
-	_press("steer_right", maxf(steer, 0.0))
-	_press("steer_left", maxf(-steer, 0.0))
+		amb.ai.go_to(amb.global_position, cm.target_position())

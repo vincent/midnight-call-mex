@@ -1,10 +1,12 @@
 class_name CallManager
 extends Node
 ## The call loop (M2): dispatch → drive to patient → CPR → drive to hospital → get paid.
-## Also runs the shift clock.
+## Also runs the shift clock. With a rival (M3), losing the race to the patient loses the call.
 
 signal radio(es: String, en: String)
 signal toast(text: String, color: Color)
+signal dispatched()                       ## A new call is on the radio (the rival hears it too).
+signal resolved(player_won: bool)         ## The race to the patient is over.
 
 enum State { WAITING, TO_PATIENT, TREATING, TO_HOSPITAL }
 
@@ -22,6 +24,8 @@ var transport_time := 0.0
 var par_time := 0.0
 var last_pay := {}              ## Breakdown of the last payout, for the HUD/tests.
 var minigame: CprMinigame
+var rival: Rival                ## Optional (M3). While it races, there is no timeout: the race decides.
+var call_id := 0                ## Increments with every dispatch.
 
 var _wait := 0.0
 var _unit := "San Judas 1"
@@ -65,7 +69,7 @@ func _physics_process(delta: float) -> void:
 				_new_call()
 		State.TO_PATIENT:
 			call_time_left -= delta
-			if call_time_left <= 0.0:
+			if call_time_left <= 0.0 and not (rival and rival.is_racing()):
 				_lose_call()
 			elif _arrived(site.street):
 				_start_treatment()
@@ -95,15 +99,18 @@ func _new_call() -> void:
 	var dist := ambulance.global_position.distance_to(site.street)
 	call_time_left = Tuning.call_time_base + dist * Tuning.call_time_per_px
 	marker.show_patient(site.street, site.patient)
+	call_id += 1
 	state = State.TO_PATIENT
 	print("[calls] dispatch: %s, %s" % [situation.en, address])
 	Sfx.play("radio", -4.0)
 	radio.emit("Central a %s: %s %s." % [_unit, situation.es, address],
 		"Dispatch to %s: %s %s." % [_unit, situation.en, address])
+	dispatched.emit()
 
 
 func _start_treatment() -> void:
 	state = State.TREATING
+	resolved.emit(true)
 	ambulance.velocity = Vector2.ZERO
 	ambulance.input_enabled = false
 	minigame = CprMinigame.new()
@@ -191,3 +198,27 @@ func _on_crash(impact: float, _at: Vector2) -> void:
 ## Seconds until the next call (debug overlay).
 func debug_wait() -> float:
 	return _wait if state == State.WAITING else 0.0
+
+
+const RIVAL_LINES := [
+	["Se lo llevaron los de Ambulancias Ángel…", "Ambulancias Ángel took the patient…"],
+	["Ángel llegó primero. Otra vez.", "Ángel got there first. Again."],
+	["Los de Ángel te mandan saludos con el claxon.", "The Ángel crew honks hello."],
+	["Ni modo. El paciente ya va con Ángel.", "Oh well. The patient is riding with Ángel."],
+]
+
+
+## Called by the rival when it reaches the patient first.
+func rival_took_call() -> void:
+	if state != State.TO_PATIENT:
+		return
+	marker.clear()
+	GameState.calls_lost += 1
+	var line: Array = RIVAL_LINES.pick_random()
+	toast.emit(line[0], Color("#8ab4ff"))
+	toast.emit(line[1], Color("#7a7a84"))
+	Sfx.play("radio", -6.0)
+	radio.emit("Central a %s: cancelado, Ambulancias Ángel ya tiene al paciente." % _unit,
+		"Dispatch to %s: cancelled, Ambulancias Ángel already has the patient." % _unit)
+	resolved.emit(false)
+	_end_call()

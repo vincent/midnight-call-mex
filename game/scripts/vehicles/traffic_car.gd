@@ -33,6 +33,8 @@ var _bump_spin := 0.0
 var _bump_time := 0.0
 var _honk_cooldown := 0.0
 var _overtake := 0.0
+var _ghost := 0.0      ## Seconds left passing through other traffic (breaks gridlock).
+var _jams := 0         ## Consecutive honk-and-nudge attempts that did not clear the block.
 var _color := Color.WHITE
 var _size := Vector2(18, 10)
 var _ahead: ShapeCast2D
@@ -118,7 +120,7 @@ func _physics_process(delta: float) -> void:
 		_bump_time -= delta
 		var col := move_and_collide(_bump_vel * delta)
 		if col:
-			if col.get_collider() == GameState.player:
+			if col.get_collider() is Ambulance:
 				_bump_vel = _bump_vel.slide(col.get_normal())   # no ping-pong with the ambulance
 			else:
 				_bump_vel = _bump_vel.bounce(col.get_normal()) * 0.3
@@ -152,6 +154,10 @@ func _physics_process(delta: float) -> void:
 	var blocked := _ahead.is_colliding() and _ignore_block <= 0.0
 	_ignore_block = maxf(0.0, _ignore_block - delta)
 	_overtake = maxf(0.0, _overtake - delta)
+	if _ghost > 0.0:
+		_ghost -= delta
+		if _ghost <= 0.0:
+			collision_mask = 1 | 2 | 4 | 8
 	if blocked:
 		target_speed = 0.0
 		_blocked_time += delta
@@ -163,8 +169,17 @@ func _physics_process(delta: float) -> void:
 				_ignore_block = 2.5
 			else:
 				_ignore_block = 0.7    # CDMX rules: honk, then go anyway
+				_jams += 1
+				if _jams >= 2:
+					# Gridlock with other cars: drive through them for a moment.
+					_jams = 0
+					_ghost = 1.2
+					_ignore_block = 1.2
+					collision_mask = 1 | 2 | 8
 	else:
 		_blocked_time = 0.0
+		if speed > 20.0:
+			_jams = 0
 
 	speed = move_toward(speed, target_speed, 140.0 * delta)
 	var dir := to_t.normalized()
@@ -202,8 +217,11 @@ func _next_segment() -> void:
 
 
 func _update_siren(delta: float) -> void:
-	var p := GameState.player as Ambulance
-	var in_range := p != null and p.siren_on and position.distance_to(p.global_position) < Tuning.siren_radius
+	var in_range := false
+	for a: Ambulance in get_tree().get_nodes_in_group("ambulances"):
+		if a.siren_on and position.distance_to(a.global_position) < Tuning.siren_radius:
+			in_range = true
+			break
 	if in_range:
 		_siren_timer = 2.0
 		if reaction == Reaction.NONE:
@@ -229,7 +247,7 @@ func _update_siren(delta: float) -> void:
 
 func _blocked_by_player() -> bool:
 	for i in _ahead.get_collision_count():
-		if _ahead.get_collider(i) == GameState.player:
+		if _ahead.get_collider(i) is Ambulance:   # player or rival
 			return true
 	return false
 

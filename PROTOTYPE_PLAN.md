@@ -40,7 +40,8 @@ Real CDMX map, final art, voices, crew, the three reputations, favors, hospitals
 | M0 — Setup | ✅ Done (Godot 4.7.2, input map in code, 480×270 pixel-perfect) |
 | M1 — Driving feel | ✅ Playtested: driving approved; crash jitter and light cones fixed |
 | M2 — Call loop | 🟡 Built and tested automatically, **needs hands-on playtest** |
-| M3–M5 | Not started |
+| M3 — The rival | 🟡 Built and tested automatically, **needs hands-on playtest** |
+| M4–M5 | Not started |
 
 M1 implementation notes:
 - District is generated in code (`scripts/world/district.gd`): 6×6 blocks, avenue, plaza with fountain, alleys.
@@ -57,6 +58,16 @@ M2 implementation notes:
 - Transport: health drains (faster if critical) and drops on hard crashes. Pay =  base +  per health point + up to  speed bonus.
 - Calls expire if you take too long (another unit takes it). One hospital, "Hospital General del Centro", with a marked ambulance bay.
 - The shift clock (22:00 → 06:00 over 10 min) pauses during the mini-game.
+
+M3 implementation notes:
+- Rival "Ambulancias Ángel" (yellow, blue stripes) is a full Ambulance driven by an `Autopilot` (A* route on the road graph, right lane, corner braking, reverse when stuck). Same physics as the player: rammable, takes damage, gets slower; repairs only at its base.
+- Hears each dispatch after 1.5–4 s, races with siren (traffic yields to it too). Fast but dumb in traffic; never uses alleys.
+- If it arrives first: call lost, with a rotating dark-humor line ("Se lo llevaron los de Ambulancias Ángel…"). Then it loads the patient, drives to the hospital, returns to base.
+- If it is busy with its own patient, the next call is a free run (with the old "another unit" timeout); it joins late if it frees up.
+- HUD: race status ("76 m · Ángel a 322 m", red when it is closer), blue edge marker and minimap arrow for the rival.
+- Ambulance-vs-ambulance collisions use the same mass/momentum model (with spin).
+- Traffic gridlock breaker: cars jammed against each other twice in a row briefly drive through other traffic.
+- Balance check (bot vs rival, 4 min): the bot wins ~75 % of races. A human will lose more; tune `rival_*` in tuning.gd.
 
 ## Milestones
 

@@ -7,6 +7,8 @@ extends Node2D
 ##   --quit-after=N        quit after N physics frames and print a report
 ##   --screenshot=PATH     save a PNG of the viewport
 ##   --screenshot-frame=N  when to take it (default 180)
+##   --scenario=NAME       ram, ram-rival, call, call-bad, idle, preview (see AutoDriver)
+##   --follow-rival        camera follows the rival ambulance
 
 var district: District
 var ambulance: Ambulance
@@ -14,6 +16,7 @@ var camera: ChaseCamera
 var hud: Hud
 var calls: CallManager
 var marker: CallMarker
+var rival: Rival
 var traffic: Array[TrafficCar] = []
 var cli := {}
 
@@ -53,10 +56,21 @@ func _ready() -> void:
 	calls.ambulance = ambulance
 	calls.marker = marker
 	add_child(calls)
+	if Tuning.rival_enabled:
+		rival = Rival.new()
+		rival.district = district
+		rival.calls = calls
+		rival.skids = skids
+		add_child(rival)
+		calls.rival = rival
+
+	if cli.has("follow-rival") and rival:
+		camera.target = rival.body   # debug: watch the rival
 
 	hud = Hud.new()
 	hud.ambulance = ambulance
 	hud.calls = calls
+	hud.rival = rival
 	hud.district = district
 	hud.traffic = traffic
 	add_child(hud)

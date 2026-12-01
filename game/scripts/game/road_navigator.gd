@@ -47,6 +47,10 @@ func segment_at(p: Vector2) -> Array[Vector2i]:
 	return [_node(_astar.get_closest_point(p))]
 
 
+func nearest_node_pos(p: Vector2) -> Vector2:
+	return _astar.get_point_position(_astar.get_closest_point(p))
+
+
 func route(from: Vector2, to: Vector2) -> PackedVector2Array:
 	var starts := segment_at(from)
 	var ends := segment_at(to)
