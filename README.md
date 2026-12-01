@@ -38,6 +38,8 @@ Every gameplay value (speed, grip, drift, damage, camera, traffic) is in
 cd game
 # 2-minute scripted drive + report (speed, drift, crashes, traffic jams)
 godot --headless -- --autodrive --quit-after=7200
+# Ramming test: push a parked car, report crash events, jitter, spin, camera shake
+godot --headless -- --scenario=ram --quit-after=360
 # Screenshot (needs a display)
 godot -- --autodrive --screenshot=/tmp/shot.png --screenshot-frame=170 --quit-after=175
 ```

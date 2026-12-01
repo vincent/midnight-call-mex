@@ -49,10 +49,11 @@ func _ready() -> void:
 	hud.traffic = traffic
 	add_child(hud)
 
-	if cli.has("autodrive") or cli.has("quit-after") or cli.has("screenshot"):
+	if cli.has("autodrive") or cli.has("scenario") or cli.has("quit-after") or cli.has("screenshot"):
 		var bot := AutoDriver.new()
 		bot.main = self
 		bot.drive = cli.has("autodrive")
+		bot.scenario = cli.get("scenario", "")
 		bot.quit_after = int(cli.get("quit-after", "0"))
 		bot.screenshot_path = cli.get("screenshot", "")
 		bot.screenshot_frame = int(cli.get("screenshot-frame", "180"))

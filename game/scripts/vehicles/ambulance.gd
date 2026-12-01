@@ -23,6 +23,7 @@ var _brake := 0.0
 var _flash := 0.0
 var _crash_cooldown := 0.0
 var _last_wheels: Array = [null, null]
+var _contacts := {}   ## "collider_id:shape" -> seconds left before a touch counts as a new hit
 var _engine: AudioStreamPlayer
 var _siren: AudioStreamPlayer
 var _siren_glows: Array[Sprite2D] = []
@@ -41,7 +42,7 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 
-	var cone := Fx.make_cone(LENGTH * 0.5, 80.0, 30.0, Color(1.0, 0.93, 0.7, 0.3))
+	var cone := Fx.make_cone(LENGTH * 0.5, 85.0, 34.0, Color(1.0, 0.93, 0.7, 0.55))
 	cone.z_index = -1
 	add_child(cone)
 	for y: float in [-2.5, 2.5]:
@@ -154,19 +155,52 @@ func _physics_process(delta: float) -> void:
 	_engine.pitch_scale = 0.7 + absf(forward_speed) / t.max_speed * 1.5 + _throttle * 0.1
 
 
+## Effects (damage, sound, sparks, shake) fire only on a *new* contact, or a very hard hit.
+## Staying pressed against something is a smooth push, not a stream of crashes.
 func _handle_collisions(pre: Vector2) -> void:
 	var worst := 0.0
 	var at := global_position
+	for key: String in _contacts.keys():
+		_contacts[key] -= get_physics_process_delta_time()
+		if _contacts[key] <= 0.0:
+			_contacts.erase(key)
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
 		var n := c.get_normal()
-		var impact := maxf(0.0, -pre.dot(n))
 		var other := c.get_collider()
+		var key := "%d:%d" % [c.get_collider_id(), c.get_collider_shape_index()]
+		var recent := _contacts.has(key)
+		_contacts[key] = Tuning.contact_memory
+		var impact := maxf(0.0, -pre.dot(n))
 		if other is TrafficCar:
-			(other as TrafficCar).bump(-n * impact * Tuning.ram_push + pre * 0.25)
-			velocity += -n * impact * 0.35   # keep some momentum: ramming feels heavy
-		elif impact > Tuning.wall_bounce_min_impact:
-			velocity += n * impact * Tuning.wall_restitution
+			var car := other as TrafficCar
+			var m1 := Tuning.ambulance_mass
+			var m2 := car.mass
+			var v1n := pre.dot(-n)                        # my speed into the car
+			var v2n := car.current_velocity().dot(-n)     # its speed away from me
+			impact = maxf(0.0, v1n - v2n)                 # closing speed
+			if (not recent and impact > Tuning.min_hit_impact) or impact > Tuning.hard_hit_impact:
+				# Hit: 1D collision along the normal, with masses and restitution.
+				var dv := (1.0 + Tuning.car_restitution) * impact
+				velocity = pre + n * dv * m2 / (m1 + m2)
+				car.hit(-n * dv * m1 / (m1 + m2) * Tuning.ram_push, c.get_position())
+			else:
+				# Push: both move together at the shared (momentum-conserving) speed.
+				var v_common := (m1 * v1n + m2 * v2n) / (m1 + m2)
+				velocity = pre + n * (v1n - v_common)
+				car.push(-n * v_common * 1.03)
+				impact = 0.0
+		else:
+			# Godot doesn't cancel velocity on near head-on hits (no slide), so speed would
+			# keep building against the wall and register a fresh crash every frame.
+			var into := velocity.dot(n)
+			if into < 0.0:
+				velocity -= n * into
+			if not recent or impact > Tuning.hard_hit_impact:
+				if impact > Tuning.wall_bounce_min_impact:
+					velocity += n * impact * Tuning.wall_restitution
+			else:
+				impact = 0.0
 		if impact > worst:
 			worst = impact
 			at = c.get_position()

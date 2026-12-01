@@ -27,14 +27,23 @@ var damage_per_impact := 0.12         ## Damage points per px/s above threshold.
 var max_damage_perf_loss := 0.5       ## At 100 damage, engine/top speed drop by 50 %.
 var wall_bounce_min_impact := 40.0
 var wall_restitution := 0.3
-var ram_push := 1.1                   ## How hard the ambulance shoves traffic.
+var min_hit_impact := 20.0            ## Closing speed below this is a push, not a hit.
+var hard_hit_impact := 120.0          ## Above this, a hit counts even right after a previous one.
+var contact_memory := 0.4             ## Seconds a touched object stays "in contact" (no new crash).
+var traffic_slide_friction := 140.0   ## How fast a hit car slows down while sliding (px/s²).
+var ambulance_mass := 1.6
+var car_mass := 1.0
+var microbus_mass := 2.2
+var car_restitution := 0.3            ## Bounciness of vehicle-vehicle hits (0 = dead, 1 = rubber).
+var ram_push := 1.0                   ## Extra multiplier on what traffic receives when rammed.
+var spin_per_hit := 0.006             ## How much an off-center hit spins a car.
 
 # --- Camera ---------------------------------------------------------------
 var cam_lookahead_time := 0.4
 var cam_lookahead_max := 80.0
 var cam_smoothing := 5.0
 var shake_per_impact := 0.04
-var shake_max := 6.0
+var shake_max := 4.0
 
 # --- Traffic --------------------------------------------------------------
 var traffic_count := 28

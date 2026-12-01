@@ -12,8 +12,10 @@ const CAR_COLORS := [Color("#7a2b35"), Color("#2c4a72"), Color("#bdb7a6"), Color
 var kind := Kind.CAR
 var district: District
 var cruise_speed := 70.0
+var mass := 1.0
 var speed := 0.0
 var reaction := Reaction.NONE
+var parked := false   ## Test helper: stays put (still reacts to being hit).
 
 var _from := Vector2i.ZERO
 var _to := Vector2i.ZERO
@@ -56,12 +58,15 @@ func _ready() -> void:
 			_size = Vector2(28, 12)
 			_color = Color("#3f8a57")
 			cruise_speed = Tuning.traffic_speed * 0.85
+			mass = Tuning.microbus_mass
 		Kind.TAXI:
 			_color = Color("#e6e1d8")
 			cruise_speed = Tuning.traffic_speed * 1.15
+			mass = Tuning.car_mass
 		_:
 			_color = CAR_COLORS[randi() % CAR_COLORS.size()]
 			cruise_speed = Tuning.traffic_speed
+			mass = Tuning.car_mass
 	cruise_speed += randf_range(-Tuning.traffic_speed_variance, Tuning.traffic_speed_variance)
 
 	var cs := CollisionShape2D.new()
@@ -79,31 +84,50 @@ func _ready() -> void:
 	_ahead.collision_mask = 2 | 4 | 8
 	add_child(_ahead)
 
-	var cone := Fx.make_cone(_size.x * 0.5, 50.0, 18.0, Color(1.0, 0.92, 0.7, 0.16))
+	var cone := Fx.make_cone(_size.x * 0.5, 55.0, 22.0, Color(1.0, 0.92, 0.7, 0.3))
 	cone.z_index = -1
 	add_child(cone)
 
 
-func bump(impulse: Vector2) -> void:
-	if impulse.length() < 20.0:
-		return
-	_bump_vel = impulse.limit_length(260.0)
-	_bump_spin = randf_range(-1.0, 1.0) * impulse.length() / 40.0
+## A real hit: `velocity_change` is added to the car, `at` is the world contact point.
+## Off-center hits spin the car (torque = contact offset × impulse).
+func hit(velocity_change: Vector2, at: Vector2) -> void:
+	_bump_vel = (_bump_vel + velocity_change).limit_length(260.0)
+	var r := at - global_position
+	_bump_spin = clampf(_bump_spin + r.cross(velocity_change) * Tuning.spin_per_hit, -4.0, 4.0)
 	_bump_time = 0.7
 	speed = 0.0
 	_honk(0.5)
 
 
+## Being pushed by the ambulance in sustained contact: carried along, no spin, no effects.
+func push(carry_velocity: Vector2) -> void:
+	_bump_vel = carry_velocity
+	_bump_time = maxf(_bump_time, 0.25)
+	speed = 0.0
+
+
+func current_velocity() -> Vector2:
+	return _bump_vel if (_bump_time > 0.0 or _bump_vel.length() > 12.0) else velocity
+
+
 func _physics_process(delta: float) -> void:
 	_honk_cooldown -= delta
-	if _bump_time > 0.0:
+	# Knocked: slide until friction stops it (no snapping to a dead stop).
+	if _bump_time > 0.0 or _bump_vel.length() > 12.0:
 		_bump_time -= delta
 		var col := move_and_collide(_bump_vel * delta)
 		if col:
-			_bump_vel = _bump_vel.bounce(col.get_normal()) * 0.3
-		_bump_vel = _bump_vel.move_toward(Vector2.ZERO, 260.0 * delta)
+			if col.get_collider() == GameState.player:
+				_bump_vel = _bump_vel.slide(col.get_normal())   # no ping-pong with the ambulance
+			else:
+				_bump_vel = _bump_vel.bounce(col.get_normal()) * 0.3
+		_bump_vel = _bump_vel.move_toward(Vector2.ZERO, Tuning.traffic_slide_friction * delta)
 		rotation += _bump_spin * delta
 		_bump_spin = move_toward(_bump_spin, 0.0, 8.0 * delta)
+		if _bump_time <= 0.0 and _bump_vel.length() <= 12.0:
+			_bump_vel = Vector2.ZERO
+			_bump_spin = 0.0
 		return
 
 	_update_siren(delta)
@@ -119,6 +143,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var target_speed := cruise_speed
+	if parked:
+		target_speed = 0.0
 	if reaction == Reaction.YIELD:
 		target_speed *= 0.3
 	elif reaction == Reaction.FREEZE:

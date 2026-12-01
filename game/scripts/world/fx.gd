@@ -40,15 +40,13 @@ static func make_glow(color: Color, radius: float, z: int = 3) -> Sprite2D:
 	return s
 
 
-## Additive light cone, pointing +X from `origin`.
-static func make_cone(origin: float, length: float, half_width: float, color: Color) -> Polygon2D:
-	var cone := Polygon2D.new()
-	cone.polygon = PackedVector2Array([
-		Vector2(origin, -3), Vector2(origin + length, -half_width),
-		Vector2(origin + length, half_width), Vector2(origin, 3)])
-	var c0 := Color(color, 0.0)
-	cone.vertex_colors = PackedColorArray([color, c0, c0, color])
-	cone.material = additive()
+## Additive light cone pointing +X from `origin`, soft on all sides (see ConeLight).
+static func make_cone(origin: float, length: float, half_width: float, color: Color) -> ConeLight:
+	var cone := ConeLight.new()
+	cone.origin = origin
+	cone.length = length
+	cone.half_width = half_width
+	cone.color = color
 	return cone
 
 
