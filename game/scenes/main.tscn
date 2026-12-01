@@ -1,9 +1,9 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://bm148ohasqxtm"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://tutturiepa77" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/map.tscn" id="2_map"]
 
-[node name="Main" type="Node2D"]
+[node name="Main" type="Node2D" unique_id=145884415]
 script = ExtResource("1_main")
 
-[node name="Map" parent="." instance=ExtResource("2_map")]
+[node name="Map" parent="." unique_id=1506428701 instance=ExtResource("2_map")]

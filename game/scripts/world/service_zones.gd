@@ -8,7 +8,7 @@ extends Node2D
 const HEAL_WORDS := ["farmacia", "clinica", "veterinari"]
 
 @export var map: MapStreamer
-@export var radius_m := 30.0
+@export var radius_m := 15.0
 @export var stay_time := 2.0
 @export var still_speed := 24.0        ## px/s: slower than this counts as "staying".
 @export var repair_cost := 1000

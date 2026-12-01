@@ -60,7 +60,7 @@ var call_gap_max := 12.0
 var call_gap_distance := 800.0        ## ...and the ambulance must also drive this far (px) before the next one.
 var call_min_distance := 525.0        ## New calls appear at least this far from the ambulance...
 var call_max_distance := 4800.0       ## ...and at most this far (straight line, px). On the city map, 1200 m
-                                      ## straight is ~2 km of driving.
+									  ## straight is ~2 km of driving.
 var call_time_base := 35.0            ## Seconds before another ambulance takes the call...
 var call_time_per_px := 0.04          ## ...plus this much per px of distance.
 var arrival_radius := 24.0
