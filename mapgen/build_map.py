@@ -5,6 +5,7 @@ build_map.py - OSM GeoPackage -> top-down game map (visual chunks + collision gr
 Usage:
     python3 build_map.py INPUT [--config style.yaml] [--out out_dir] [--workers N]
                          [--rotate-deg DEG|auto] [--rotate-pivot E,N|auto] [--frame-from OLD/manifest.json]
+                         [--extra-buildings OVERTURE.parquet]
 
 INPUT is a BBBike/OSM GeoPackage (.gpkg) or the .zip BBBike gives you (the extract outline
 in its README is used as a mask when present).
@@ -628,6 +629,181 @@ def scatter_trees(area_geoms, area_ids, cfg, obstacle_layer):
     return xs, ys, rs
 
 
+# --------------------------------------------------------------------------- extra buildings (Overture)
+
+def roof_fill(bt, oid, lv, cfg):
+    """(fill, edge) RGBA of a building: roof_override by type, else a seeded palette pick; taller = lighter."""
+    if bt in cfg["roof_override"]:
+        base = hex_rgb(cfg["roof_override"][bt])
+    else:
+        pal = cfg["roof_palette"]
+        base = hex_rgb(pal[zlib.crc32(f"{cfg['seed']}:{oid}".encode()) % len(pal)])
+    if lv:
+        base = lighten(base, min(lv * cfg["levels_brighten_per_level"], cfg["levels_brighten_max"]))[:3]
+    fill = tuple(base[:3]) + (255,)
+    return fill, darken(fill, cfg["colors"]["building_edge_darken"])
+
+
+def _as_poly(g):
+    """Polygon / MultiPolygon made of the non-empty polygonal parts of g, or None."""
+    ps = [p for p in iter_polys(g) if p.area > 0]
+    if not ps:
+        return None
+    return ps[0] if len(ps) == 1 else shapely.MultiPolygon(ps)
+
+
+def _groups(ci, li):
+    """Bulk STRtree result (candidate idx, layer idx) -> {candidate: sorted layer idx array}."""
+    out = {}
+    if not len(ci):
+        return out
+    order = np.lexsort((li, ci))
+    ci, li = ci[order], li[order]
+    cut = np.flatnonzero(np.diff(ci)) + 1
+    for cg, lg in zip(np.split(ci, cut), np.split(li, cut)):
+        out[int(cg[0])] = lg
+    return out
+
+
+def _union(geoms):
+    return geoms[0] if len(geoms) == 1 else shapely.union_all(geoms)
+
+
+def overlap_share(cands, layer):
+    """Share (0..1) of each candidate's area covered by the UNION of the `layer` geometries it intersects."""
+    share = np.zeros(len(cands))
+    if layer.tree is None or not len(cands):
+        return share
+    ci, li = layer.tree.query(cands, predicate="intersects")
+    for c, lg in _groups(ci, li).items():
+        share[c] = shapely.intersection(cands[c], _union(layer.geoms[lg])).area / cands[c].area
+    return share
+
+
+def load_extra_buildings(path, epsg, rot, pivot, mask, ll_bounds, ec, log):
+    """Overture GeoParquet -> (geoms, ids, datasets, class, subtype, num_floors, stats) in the map frame:
+    UTM, make_valid, rotated like every other layer, clipped to the extract mask. Warns (never fails) when the
+    file's bounding box does not contain the extract bounds (ll_bounds = W, S, E, N in lon/lat)."""
+    gdf = gpd.read_parquet(path)
+    if gdf.crs is None:
+        gdf = gdf.set_crs(4326)
+    st = dict(loaded=len(gdf))
+    fb = (gdf.to_crs(4326) if gdf.crs.to_epsg() != 4326 else gdf).total_bounds
+    w, s, e, n = ll_bounds
+    if not (fb[0] <= w and fb[1] <= s and fb[2] >= e and fb[3] >= n):
+        log(f"warning: extra buildings file does not cover the extract: file bounds "
+            f"W={fb[0]:.5f} S={fb[1]:.5f} E={fb[2]:.5f} N={fb[3]:.5f}, extract bounds "
+            f"W={w:.5f} S={s:.5f} E={e:.5f} N={n:.5f}")
+    gdf = gdf.to_crs(epsg)
+    gdf["geometry"] = gdf.geometry.apply(lambda g: shapely.make_valid(g) if g is not None and not g.is_valid else g)
+    if rot != 0:
+        gdf["geometry"] = gdf.geometry.rotate(rot, origin=pivot)
+    geoms = np.array(list(gdf.geometry.values), dtype=object)
+    keep = np.array([g is not None and not g.is_empty for g in geoms], dtype=bool)
+    if mask is not None:
+        shapely.prepare(mask)
+        keep &= shapely.intersects(geoms, mask)
+        inside = keep & shapely.contains(mask, geoms)
+        for i in np.flatnonzero(keep & ~inside):
+            geoms[i] = shapely.intersection(geoms[i], mask)
+    st["in_mask"] = int(keep.sum())
+
+    def col(name):
+        return gdf[name].tolist() if name in gdf.columns else [None] * len(gdf)
+
+    ds = [(src[0].get("dataset") if src is not None and len(src) and src[0] is not None else None) or "unknown"
+          for src in col("sources")]
+    rows = [dict(geom=_as_poly(geoms[i]), id=str(gdf["id"].iloc[i]), dataset=ds[i], cls=c, sub=sb, floors=fl)
+            for i, c, sb, fl in zip(range(len(gdf)), col("class"), col("subtype"), col("num_floors")) if keep[i]]
+    return [r for r in rows if r["geom"] is not None], st
+
+
+def regularize(g, rc):
+    """simplify, then snap to the minimum rotated rectangle when the shape is nearly one.
+    Returns (polygonal geom, number of parts snapped to a rectangle)."""
+    parts, snapped = [], 0
+    for p in iter_polys(g):
+        q = p.simplify(float(rc["simplify_m"]), preserve_topology=True)
+        q = q if (q.geom_type == "Polygon" and not q.is_empty and q.is_valid) else p
+        if rc["rectangle_snap"] and q.area > 0:
+            rect = q.minimum_rotated_rectangle
+            if rect.geom_type == "Polygon" and q.area / rect.area >= float(rc["rect_min_fill"]):
+                q, snapped = rect, snapped + 1
+        parts.append(q)
+    if len(parts) == 1:
+        return parts[0], snapped
+    multi = shapely.MultiPolygon(parts)
+    return _as_poly(multi if multi.is_valid else shapely.make_valid(multi)), snapped   # snapped parts may touch
+
+
+def add_extra_buildings(rows, osm_buildings, asph, ec, log):
+    """Dedupe + regularize + road-clip the loaded Overture footprints (see `extra_buildings:` in style.yaml).
+    Order: skip_datasets -> min_area -> overlap with OSM -> overlap among added (larger first) -> regularize ->
+    road handling. Returns (kept rows with final `geom`, dropped counts)."""
+    dropped = dict(skip_dataset=0, too_small=0, overlaps_osm=0, overlaps_added=0, on_road=0)
+    min_area = float(ec["min_area_m2"])
+
+    skip = set(ec["skip_datasets"] or [])
+    n0 = len(rows)
+    rows = [r for r in rows if r["dataset"] not in skip]
+    dropped["skip_dataset"] = n0 - len(rows)
+
+    n0 = len(rows)
+    rows = [r for r in rows if r["geom"].area >= min_area]
+    dropped["too_small"] = n0 - len(rows)
+
+    geoms = np.array([r["geom"] for r in rows], dtype=object)
+    share = overlap_share(geoms, osm_buildings)
+    ok = share <= float(ec["max_overlap_with_osm"])
+    dropped["overlaps_osm"] = int((~ok).sum())
+    rows = [r for r, k in zip(rows, ok) if k]
+
+    # overlap among added: larger first (area desc, then id); a footprint is judged against the larger ones kept
+    rows.sort(key=lambda r: (-r["geom"].area, r["id"]))
+    geoms = np.array([r["geom"] for r in rows], dtype=object)
+    keep = np.zeros(len(rows), bool)
+    if len(rows):
+        ci, li = STRtree(geoms).query(geoms, predicate="intersects")
+        nb = _groups(ci, li)
+        lim = float(ec["max_overlap_between_added"])
+        for k in range(len(rows)):
+            prev = [j for j in nb.get(k, ()) if j < k and keep[j]]
+            if prev and shapely.intersection(geoms[k], _union(geoms[prev])).area / geoms[k].area > lim:
+                continue
+            keep[k] = True
+    dropped["overlaps_added"] = int((~keep).sum())
+    rows = [r for r, k in zip(rows, keep) if k]
+
+    rc = ec["regularize"]
+    for r in rows:
+        r["geom_raw"], r["snapped"] = r["geom"], 0
+        if rc["enabled"]:
+            r["geom"], r["snapped"] = regularize(r["geom"], rc)
+
+    if ec["road_clip"] and len(rows):
+        roads0 = Layer([g for g, l in zip(asph.geoms, asph.attrs["layer"]) if l <= 0])
+        geoms = np.array([r["geom"] for r in rows], dtype=object)
+        ci, li = roads0.tree.query(geoms, predicate="intersects") if roads0.tree is not None else ([], [])
+        hits = _groups(np.asarray(ci, dtype=int), np.asarray(li, dtype=int))
+        rmax, piece_min = float(ec["road_overlap_max"]), float(ec["min_piece_m2"])
+        out = []
+        for k, r in enumerate(rows):
+            if k in hits:
+                road = _union(roads0.geoms[hits[k]])
+                if shapely.intersection(r["geom"], road).area / r["geom"].area > rmax:
+                    dropped["on_road"] += 1
+                    continue
+                parts = [p for p in iter_polys(shapely.difference(r["geom"], road)) if p.area >= piece_min]
+                g = _as_poly(shapely.MultiPolygon(parts)) if len(parts) > 1 else (parts[0] if parts else None)
+                if g is None or g.area < min_area:
+                    dropped["on_road"] += 1
+                    continue
+                r["geom"] = g
+            out.append(r)
+        rows = out
+    return rows, dropped
+
+
 # --------------------------------------------------------------------------- road graph
 
 class _DSU:
@@ -1124,6 +1300,8 @@ def main():
                     help="override map_frame.rotate_pivot: 'E,N' in UTM meters, or 'auto'")
     ap.add_argument("--frame-from", default=None, metavar="MANIFEST",
                     help="reuse rotate_deg + pivot from an earlier manifest.json (same frame for adjacent extracts)")
+    ap.add_argument("--extra-buildings", default=None, metavar="PATH",
+                    help="override extra_buildings.path: Overture buildings GeoParquet that adds footprints OSM lacks")
     ap.add_argument("--renderer", choices=("flat", "pixel"), default=None,
                     help="override style.yaml renderer: flat colors or the pixel-art kit")
     ap.add_argument("--kit", default=None, help="override pixel.kit: art kit folder (relative to the cwd)")
@@ -1139,6 +1317,14 @@ def main():
         sys.exit(f"renderer must be flat or pixel, got {renderer!r}")
     if args.chunk_px:
         cfg["scale"]["chunk_px"] = args.chunk_px
+    ec = cfg.get("extra_buildings") or {}
+    extra_path = None
+    if args.extra_buildings:
+        extra_path = Path(args.extra_buildings)                      # CLI: relative to the cwd
+    elif ec.get("path"):
+        extra_path = Path(args.config).resolve().parent / ec["path"]   # style.yaml: relative to that file
+    if extra_path is not None and not extra_path.is_file():
+        sys.exit(f"extra buildings file not found: {extra_path}")
     out = Path(args.out)
     if out.exists():
         for sub in ("tiles", "sem"):
@@ -1210,6 +1396,14 @@ def main():
         if mask is not None:
             mask = shapely.affinity.rotate(mask, rot, origin=pivot)
 
+    # ---- extra buildings: loaded into the same (rotated) frame as the other layers, deduped later
+    extra_rows, extra_stats = [], {}
+    if extra_path is not None:
+        llb = ml.bounds if ml is not None else tuple(float(v) for v in (allb[:, 0].min(), allb[:, 1].min(),
+                                                                       allb[:, 2].max(), allb[:, 3].max()))
+        extra_rows, extra_stats = load_extra_buildings(extra_path, epsg, rot, pivot, mask, llb, ec, log)
+        log(f"extra buildings: {extra_stats['loaded']} loaded, {extra_stats['in_mask']} in the extract")
+
     # ---- grid (in the rotated frame)
     if mask is not None:
         minx, miny, maxx, maxy = mask.bounds
@@ -1267,16 +1461,8 @@ def main():
                 continue
             oid = row.osm_way_id if is_set(getattr(row, "osm_way_id", None)) else row.osm_id
             bt = row.building
-            if bt in cfg["roof_override"]:
-                base = hex_rgb(cfg["roof_override"][bt])
-            else:
-                pal = cfg["roof_palette"]
-                base = hex_rgb(pal[zlib.crc32(f"{cfg['seed']}:{oid}".encode()) % len(pal)])
-            lv = num(getattr(row, "levels", None))
-            if lv:
-                base = lighten(base, min(lv * cfg["levels_brighten_per_level"], cfg["levels_brighten_max"]))[:3]
-            fill = tuple(base[:3]) + (255,)
-            brow.append((gm, fill, darken(fill, cfg["colors"]["building_edge_darken"]), oid, bt))
+            fill, edge = roof_fill(bt, oid, num(getattr(row, "levels", None)), cfg)
+            brow.append((gm, fill, edge, oid, bt))
     buildings = Layer([b[0] for b in brow], vis=[b[1] for b in brow], edge=[b[2] for b in brow],
                       oid=[b[3] for b in brow], btype=[b[4] for b in brow])
     log(f"buildings: {len(buildings)}")
@@ -1313,6 +1499,33 @@ def main():
             p_attr["vis"].append(colors["steps" if steps else "path"])
             p_attr["sem"].append(sem["steps" if steps else "path"])
     paths, casing, asph = Layer(p_geoms, **p_attr), Layer(c_geoms, **c_attr), Layer(a_geoms, **a_attr)
+
+    # ---- extra buildings: dedupe against OSM + each other, regularize, clip to the road asphalt, then append to
+    # the SAME buildings layer (OSM first, extras after) so everything downstream treats them identically
+    n_osm = len(buildings)
+    extra_added = []
+    if extra_path is not None:
+        extra_added, extra_dropped = add_extra_buildings(extra_rows, buildings, asph, ec, log)
+        tmap = ec["type_map"] or {}
+        eb = []
+        for r in extra_added:
+            bt = next((tmap[v] for v in (r["cls"], r["sub"]) if isinstance(v, str) and v in tmap), "yes")
+            oid = "ov:" + r["id"]
+            lv = r["floors"] if is_set(r["floors"]) else None
+            fill, edge = roof_fill(bt, oid, lv, cfg)
+            eb.append((r["geom"], fill, edge, oid, bt, r["dataset"]))
+        buildings = Layer(list(buildings.geoms) + [b[0] for b in eb],
+                          vis=buildings.attrs["vis"] + [b[1] for b in eb],
+                          edge=buildings.attrs["edge"] + [b[2] for b in eb],
+                          oid=buildings.attrs["oid"] + [b[3] for b in eb],
+                          btype=buildings.attrs["btype"] + [b[4] for b in eb],
+                          source=["OpenStreetMap"] * n_osm + [b[5] for b in eb])
+        by_ds = {}
+        for b in eb:
+            by_ds[b[5]] = by_ds.get(b[5], 0) + 1
+        log(f"extra buildings: +{len(eb)} added {dict(sorted(by_ds.items()))}, dropped {extra_dropped}; "
+            f"buildings now {len(buildings)}")
+
     mg = build_medians(roads, buildings, cfg)
     medians = Layer(mg)
     log(f"medians: {len(mg)} pieces, {sum(g.area for g in mg):.0f} m2")
@@ -1444,6 +1657,15 @@ def main():
                     graph_nodes=len(graph["nodes"]), graph_edges=len(graph["edges"])),
         renderer=renderer,
     )
+    if extra_path is not None:
+        manifest["buildings"] = dict(
+            osm=n_osm, extra=len(extra_added), extra_source="overture",
+            extra_file_sha256=hashlib.sha256(extra_path.read_bytes()).hexdigest(),
+            extra_by_dataset=dict(sorted(by_ds.items())), dropped=extra_dropped)
+        manifest["attribution"] = [
+            "(c) OpenStreetMap contributors (ODbL)",
+            "Overture Maps Foundation building data (includes Microsoft ML Buildings and Google Open Buildings; "
+            "credit per their licenses)"]
     if pix is not None:
         manifest["kit"] = dict(path=str(pix.kit_path), sha256_of_kit_yaml=pix.kit_sha)
         manifest["halo_px"] = pix.halo

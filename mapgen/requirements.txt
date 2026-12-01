@@ -6,3 +6,4 @@ pyyaml
 pillow
 numpy
 pandas
+pyarrow

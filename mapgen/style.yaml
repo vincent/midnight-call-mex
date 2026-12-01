@@ -72,6 +72,37 @@ roof_override:
 levels_brighten_per_level: 0.03   # taller buildings get slightly lighter roofs (capped)
 levels_brighten_max: 0.18
 
+# ---------------------------------------------------------------- extra buildings (Overture)
+# Optional second building source. OSM stays primary; Overture footprints only ADD where OSM has none. Added
+# buildings join the same layer as OSM ones (roof colors, collisions, props, `building` in sem/ all treat them alike).
+# Pipeline order: skip_datasets -> min_area -> overlap with OSM -> overlap among added -> regularize -> road handling.
+extra_buildings:
+  path: null                    # CLI: --extra-buildings PATH (GeoParquet, relative to this file here, to the cwd on the CLI). null = off
+  skip_datasets: [OpenStreetMap]    # Overture records from these datasets are ignored (they duplicate our OSM data)
+  max_overlap_with_osm: 0.30    # drop an added footprint if more than this share of its area overlaps OSM buildings
+  max_overlap_between_added: 0.50   # among added footprints, drop the smaller one when overlap exceeds this share of ITS area
+  min_area_m2: 12
+  road_clip: true               # subtract road asphalt from added footprints
+  road_overlap_max: 0.60        # drop if more than this share of the footprint lies on road asphalt
+  min_piece_m2: 6               # after the road clip, pieces smaller than this are discarded
+  regularize:
+    enabled: true
+    simplify_m: 0.4
+    rectangle_snap: true        # replace by the minimum rotated rectangle when area(poly)/area(rect) >= rect_min_fill
+    rect_min_fill: 0.85
+  type_map:                     # Overture class/subtype (class first) -> building tag used by roof_override / roof families
+    hospital: hospital
+    school: school
+    apartments: apartments
+    house: house
+    roof: roof
+    commercial: commercial
+    medical: hospital
+    education: school
+    industrial: industrial
+    religious: church
+  source_color_tint: false      # keep false; added buildings look like OSM ones (reserved, not read by the code yet)
+
 # ---------------------------------------------------------------- roads
 lane_width: 3.3
 sidewalk_width: 2.0          # curb strip drawn around drivable roads

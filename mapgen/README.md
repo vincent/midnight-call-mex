@@ -129,6 +129,44 @@ World coordinates: x right, y down, 1 unit = 1 pixel. Chunk `COL_ROW` covers
 Typical use: `road/crosswalk/parking` = drivable, `building/water/tree` = solid, `sidewalk/grass/ground` = slow or off-road,
 `median` = solid or slow, decided by the game (see "Collision toggles" below).
 
+## Extra buildings (Overture, optional)
+
+OSM lacks many building footprints in parts of the map. An [Overture Maps](https://overturemaps.org) buildings
+file fills the gaps; OSM stays primary and Overture only **adds**. Off unless a file is given (output is then
+byte-identical to a build without the feature).
+
+```bash
+# download (W,S,E,N of the extract); if the AWS config on the machine gets in the way:
+AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+  overturemaps download --bbox=-99.19,19.27,-99.154,19.298 -f geoparquet --type=building -o data/overture/buildings.parquet
+
+python3 build_map.py data/tlalpan/in.zip --out map_out --extra-buildings data/overture/buildings.parquet
+```
+
+`--extra-buildings` overrides `extra_buildings.path` in `style.yaml` (CLI path: relative to the cwd; yaml path:
+relative to the yaml file). All thresholds live in the `extra_buildings:` section. Pipeline, in order:
+load (reproject, `make_valid`, same map-frame rotation as every layer, clip to the extract outline) ->
+`skip_datasets` (default: Overture's own copy of OSM) -> `min_area_m2` -> overlap with OSM buildings (union of the
+OSM footprints a candidate touches) -> overlap among added footprints (larger first) -> regularize (simplify,
+snap near-rectangles to their minimum rotated rectangle) -> road handling (drop if mostly on asphalt, else cut the
+asphalt out; pieces under `min_piece_m2` are discarded, footprints that become too small count as `on_road`).
+
+Added buildings join the same layer as OSM ones (OSM first, extras appended in deterministic order), so roof
+colors, the pixel renderer, `building` in `sem/`, tree/prop filtering and collisions treat them identically.
+Their `oid` is `ov:<Overture id>` (the seed for roof color/family and props); the building type comes from
+`type_map` (Overture class, then subtype, else `yes`); `num_floors` brightens the roof like OSM levels.
+If the file's bounding box does not contain the extract bounds a warning with both boxes is printed (not an error).
+
+`manifest.json` gains `buildings` (`osm`, `extra`, `extra_source`, `extra_file_sha256`, `extra_by_dataset`,
+`dropped` counts) and `attribution`. `counts.buildings` stays the total drawn. `source_color_tint` is reserved and
+currently has no effect.
+
+**Attribution is required** when you ship a map built with this data: credit
+"(c) OpenStreetMap contributors (ODbL)" and "Overture Maps Foundation building data (includes Microsoft ML
+Buildings and Google Open Buildings; credit per their licenses)". `manifest.attribution` carries both lines.
+Tlalpan check: 22,565 buildings drawn (5,994 OSM + 16,571 added); share of block area with < 2% building coverage
+44.7% -> 4.1%. Sample: `mapgen/_samples/extra_buildings_before_after.png`.
+
 ## Medians
 
 A divided road is mapped in OSM as two oneway ways side by side, running in opposite directions. The strip between them
