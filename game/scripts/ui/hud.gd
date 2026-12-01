@@ -221,6 +221,7 @@ func _draw_debug() -> void:
 		"pos %.0f, %.0f" % [ambulance.global_position.x, ambulance.global_position.y],
 		"traffic %d" % traffic.size(),
 		"calls %d done / %d lost" % [GameState.calls_done, GameState.calls_lost],
+		"call state %s  next %.1fs" % [CallManager.State.keys()[calls.state], calls.debug_wait()] if calls else "no call manager",
 	]
 	_panel.draw_rect(Rect2(330, 92, 146, 12 + lines.size() * 10), Color(0, 0, 0, 0.6))
 	for i in lines.size():

@@ -30,9 +30,15 @@ var _hurt_toast_cooldown := 0.0
 
 
 func _ready() -> void:
-	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/calls.json"))
+	var raw := FileAccess.get_file_as_string("res://data/calls.json")
+	var data = JSON.parse_string(raw)
+	if not data is Dictionary or not data.has("situations"):
+		push_error("CallManager: could not load res://data/calls.json (%s). No calls will be dispatched." % error_string(FileAccess.get_open_error()))
+		set_physics_process(false)
+		return
 	_situations = data.situations
 	_unit = data.unit
+	print("[calls] %d situations loaded, first call in %.0f s" % [_situations.size(), Tuning.first_call_delay])
 	_wait = Tuning.first_call_delay
 	ambulance.crashed.connect(_on_crash)
 
@@ -90,6 +96,7 @@ func _new_call() -> void:
 	call_time_left = Tuning.call_time_base + dist * Tuning.call_time_per_px
 	marker.show_patient(site.street, site.patient)
 	state = State.TO_PATIENT
+	print("[calls] dispatch: %s, %s" % [situation.en, address])
 	Sfx.play("radio", -4.0)
 	radio.emit("Central a %s: %s %s." % [_unit, situation.es, address],
 		"Dispatch to %s: %s %s." % [_unit, situation.en, address])
@@ -179,3 +186,8 @@ func _on_crash(impact: float, _at: Vector2) -> void:
 	if _hurt_toast_cooldown <= 0.0:
 		_hurt_toast_cooldown = 3.0
 		toast.emit("¡Cuidado con el paciente! · Careful with the patient!", Color("#ff9a40"))
+
+
+## Seconds until the next call (debug overlay).
+func debug_wait() -> float:
+	return _wait if state == State.WAITING else 0.0
