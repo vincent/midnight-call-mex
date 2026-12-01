@@ -1,0 +1,186 @@
+# style.yaml - everything that decides how OSM tags become game tiles.
+# Edit this file, not the code. Colors are hex; sizes are in meters unless noted.
+
+scale:
+  px_per_m: 4            # visual resolution (pixels per meter)
+  chunk_px: 512          # visual chunk size in pixels (chunk = 512/4 = 128 m)
+  semantic_px_per_m: 2   # resolution of the collision/class grid (cells per meter)
+
+seed: 1337               # building colors and tree scatter are seeded: same input -> same output
+
+colors:
+  ground:        "#3b3e3a"
+  grass:         "#3a5a35"
+  park:          "#3f6c3c"
+  wood:          "#2c4a2c"
+  scrub:         "#475f3a"
+  sand:          "#7a6f4f"
+  pitch:         "#4a7a45"
+  water:         "#2f5d7a"
+  pool:          "#3f8aa8"
+  parking:       "#34373b"
+  sidewalk:      "#5a5d60"
+  asphalt:       "#2a2c31"
+  path:          "#6e6c60"
+  steps:         "#7b7b74"
+  rail:          "#4a4440"
+  mark_white:    "#d8d8d0"
+  mark_yellow:   "#d9b53a"
+  crosswalk:     "#e2e2da"
+  tree:          "#23401f"
+  building_edge_darken: 0.55   # outline = roof color * this
+
+# Roof palette: each building picks one by hash(osm_id, seed). Muted, like the reference screenshot.
+roof_palette:
+  - "#3f6b5e"
+  - "#35605f"
+  - "#4b5d7a"
+  - "#6e4a63"
+  - "#8a5a6e"
+  - "#8c7a55"
+  - "#6b7f4a"
+  - "#4a6b3a"
+  - "#5c5f66"
+  - "#7a6a5a"
+  - "#9a6f58"
+  - "#455a52"
+
+# Per-building-type overrides (building=* tag). Others use the palette.
+roof_override:
+  hospital:    "#b9b6b0"
+  school:      "#a89a5a"
+  commercial:  "#5a6f8c"
+  retail:      "#5a6f8c"
+  industrial:  "#6a6a6a"
+  church:      "#8a8478"
+  roof:        "#505357"   # open canopies / carports
+
+levels_brighten_per_level: 0.03   # taller buildings get slightly lighter roofs (capped)
+levels_brighten_max: 0.18
+
+# ---------------------------------------------------------------- roads
+lane_width: 3.3
+sidewalk_width: 2.0          # curb strip drawn around drivable roads
+skip_tunnels: true           # tunnel=yes ways are not drawn
+min_road_width: 4.2          # no drivable road is narrower than this (a car must fit)
+
+# Per highway class: draw order (higher = on top), default lanes [two-way, one-way], sidewalk strip yes/no
+roads:
+  motorway:       {order: 9, lanes: [4, 3], sidewalk: false, markings: true}
+  motorway_link:  {order: 8, lanes: [2, 1], sidewalk: false, markings: false}
+  trunk:          {order: 9, lanes: [4, 2], sidewalk: false, markings: true}
+  trunk_link:     {order: 8, lanes: [2, 1], sidewalk: false, markings: false}
+  primary:        {order: 7, lanes: [4, 2], sidewalk: true,  markings: true}
+  primary_link:   {order: 6, lanes: [2, 1], sidewalk: true,  markings: false}
+  secondary:      {order: 6, lanes: [4, 2], sidewalk: true,  markings: true}
+  secondary_link: {order: 5, lanes: [2, 1], sidewalk: true,  markings: false}
+  tertiary:       {order: 5, lanes: [2, 2], sidewalk: true,  markings: true}
+  tertiary_link:  {order: 4, lanes: [2, 1], sidewalk: true,  markings: false}
+  unclassified:   {order: 3, lanes: [2, 1], sidewalk: true,  markings: false}
+  residential:    {order: 3, lanes: [2, 1], sidewalk: true,  markings: false}
+  living_street:  {order: 2, lanes: [2, 1], sidewalk: true,  markings: false}
+  service:        {order: 2, lanes: [1.4, 1], sidewalk: false, markings: false}
+  busway:         {order: 4, lanes: [2, 1], sidewalk: false, markings: false}
+  pedestrian:     {order: 2, width: 4.0, kind: path}
+  footway:        {order: 1, width: 1.8, kind: path}
+  path:           {order: 1, width: 1.5, kind: path}
+  cycleway:       {order: 1, width: 1.8, kind: path}
+  steps:          {order: 1, width: 1.8, kind: steps}
+
+marking:
+  line_width: 0.3
+  dash: 3.0
+  gap: 5.0
+  junction_clear_extra: 2.0     # markings are cut around junctions by (half road width + this)
+
+crosswalk:
+  snap_distance: 4.0            # crossing node must be this close to a drivable road
+  bar_length: 3.0               # along traffic direction
+  bar_width: 0.5
+  bar_pitch: 1.1                # across the road
+  edge_margin: 0.4
+
+# ---------------------------------------------------------------- road graph (roads.json)
+graph:
+  node_merge_distance: 0.6     # road ends closer than this (m) are one node; an end this close to the middle
+                               # of a same-layer road splits it (T-junction)
+  signal_snap_distance: 6.0    # nodes within this (m) of a highway=traffic_signals point are signalized
+  include_classes:             # drivable classes that become edges (drop e.g. service to skip driveways)
+    [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link,
+     tertiary, tertiary_link, unclassified, residential, living_street, service, busway]
+
+# ---------------------------------------------------------------- terrain (polygons)
+# Drawn largest-first so small things sit on top. Tag -> color key from `colors`.
+areas:
+  - {tag: natural,  value: wood,           color: wood,    sem: grass,  trees: true}
+  - {tag: natural,  value: scrub,          color: scrub,   sem: grass,  trees: false}
+  - {tag: natural,  value: sand,           color: sand,    sem: ground}
+  - {tag: natural,  value: water,          color: water,   sem: water}
+  - {tag: landuse,  value: grass,          color: grass,   sem: grass,  trees: true}
+  - {tag: landuse,  value: meadow,         color: grass,   sem: grass}
+  - {tag: landuse,  value: recreation_ground, color: grass, sem: grass}
+  - {tag: landuse,  value: cemetery,       color: grass,   sem: grass}
+  - {tag: leisure,  value: park,           color: park,    sem: grass,  trees: true}
+  - {tag: leisure,  value: garden,         color: park,    sem: grass,  trees: true}
+  - {tag: leisure,  value: golf_course,    color: park,    sem: grass,  trees: true}
+  - {tag: leisure,  value: playground,     color: sand,    sem: ground}
+  - {tag: leisure,  value: pitch,          color: pitch,   sem: ground}
+  - {tag: leisure,  value: swimming_pool,  color: pool,    sem: water}
+  - {tag: amenity,  value: parking,        color: parking, sem: parking}
+
+waterways:      # lines drawn as water strips: class -> width
+  river: 8
+  canal: 6
+  stream: 2.5
+  drain: 2.5
+  ditch: 1.5
+
+trees:
+  density_per_100m2: 0.9
+  radius: [1.2, 2.2]            # meters
+
+# ---------------------------------------------------------------- semantic classes
+# Written to the *_sem.png grid (1 byte per cell). Keep ids stable once the game uses them.
+semantic:
+  void: 0
+  ground: 1
+  grass: 2
+  water: 3
+  sidewalk: 4
+  road: 5
+  building: 6
+  path: 7
+  parking: 8
+  crosswalk: 9
+  tree: 10
+  steps: 11
+
+# ---------------------------------------------------------------- POIs
+# category -> list of "key=value" (or "key=*"). First match wins.
+poi_categories:
+  food:       ["amenity=restaurant", "amenity=cafe", "amenity=fast_food", "amenity=bar", "amenity=pub", "amenity=food_court", "amenity=ice_cream", "shop=bakery", "shop=pastry", "shop=butcher"]
+  shop:       ["shop=*", "amenity=marketplace"]
+  health:     ["amenity=hospital", "amenity=clinic", "amenity=doctors", "amenity=dentist", "amenity=pharmacy", "amenity=veterinary"]
+  education:  ["amenity=school", "amenity=university", "amenity=college", "amenity=kindergarten", "amenity=library"]
+  religion:   ["amenity=place_of_worship"]
+  fuel:       ["amenity=fuel", "amenity=charging_station"]
+  parking:    ["amenity=parking", "amenity=parking_entrance"]
+  money:      ["amenity=bank", "amenity=atm"]
+  civic:      ["amenity=police", "amenity=fire_station", "amenity=townhall", "amenity=post_office", "amenity=courthouse"]
+  leisure:    ["leisure=sports_centre", "leisure=park", "leisure=stadium", "amenity=cinema", "amenity=theatre"]
+  tourism:    ["tourism=*", "historic=*"]
+  transit:    ["highway=bus_stop", "amenity=bus_station"]
+  other:      ["amenity=*", "office=*", "craft=*"]
+
+# Categories whose features are kept even when they have no name
+poi_include_unnamed: [food, shop, health, education, religion, fuel, money, civic, tourism, transit]
+
+# Point features exported as map "furniture" (not POIs). key=value -> furniture kind
+furniture:
+  "highway=traffic_signals": traffic_signal
+  "highway=crossing":        crossing
+  "highway=bus_stop":        bus_stop
+  "highway=toll_gantry":     toll_gantry
+  "man_made=surveillance":   camera
+
+poi_dedupe_distance: 25   # same name+category closer than this (m) is merged

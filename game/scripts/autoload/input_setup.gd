@@ -11,6 +11,7 @@ func _ready() -> void:
 	_add("action", [_key(KEY_SPACE), _button(JOY_BUTTON_X)])
 	# Debug / prototype only
 	_add("debug_toggle", [_key(KEY_F1)])
+	_add("debug_roads", [_key(KEY_F2)])
 	_add("reset_car", [_key(KEY_R), _button(JOY_BUTTON_BACK)])
 	_add("quit", [_key(KEY_ESCAPE)])
 

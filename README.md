@@ -24,6 +24,7 @@ Night-shift private ambulance survival in pixel-art Mexico City.
 | Siren / CPR compression | Space | X |
 | Reset car | R | Back |
 | Debug overlay | F1 | |
+| Road graph overlay (map) | F2 | |
 | Quit | Esc | |
 
 Keys use physical positions: on AZERTY, use ZQSD.
@@ -33,16 +34,22 @@ Keys use physical positions: on AZERTY, use ZQSD.
 The game starts on a real city map generated from OpenStreetMap (Tlalpan, CDMX) by the external
 `mapgen` pipeline. Map data © OpenStreetMap contributors (ODbL).
 
-- `game/map/`: generated data (`manifest.json`, `tiles/`, `sem/`, `pois.json`, `furniture.json`).
+- `game/map/`: generated data (`manifest.json`, `tiles/`, `sem/`, `pois.json`, `furniture.json`, `roads.json`).
   **Read-only**: never edit it by hand, regenerate it instead (replacing the whole folder is fine).
-- `game/scenes/map.tscn`: MapStreamer + surface, furniture and POI overlay, instanced in `main.tscn`.
+- `game/scenes/map.tscn`: MapStreamer + surface, furniture, POI overlay and the road graph (`Roads`,
+  a `RoadGraph`: `route()`, `nearest_edge()`, `edge_heading()`; see `mapgen/README.md`), instanced in
+  `main.tscn` and exposed as `main.roads`.
+- The pipeline lives in `mapgen/` (regenerate: see `mapgen/README.md`); copy its output folder over `game/map/`.
+  `game/scripts/world/map_streamer.gd` and `road_graph.gd` are copies of `mapgen/godot/`: keep them in sync.
 - Everything (sizes, chunk list, class ids) is read from `manifest.json`; regenerating needs no code change.
   New PNGs import with the project defaults (lossless, no mipmaps, no VRAM compression). The semantic
   grid must stay lossless: `tests/test_map.gd` checks every chunk byte for byte.
 - Buildings, water, trees, steps and outside-the-map cells are solid. Sidewalks, paths, grass and bare
   ground slow you down (factors exported on `Map/Surface` in `scenes/map.tscn`).
 - Scale: 4 px = 1 m (a 24 px ambulance is 6 m long).
-- F1 also shows nearby POI names and the nearest health / fuel / food POI.
+- F1 also shows nearby POI names, the nearest health / fuel / food POI and the road under the ambulance.
+  F2 draws the road graph (edges by class, oneway arrows, junctions, signals).
+- Spawn: the road point nearest the map center that is mid-block on a graph edge, facing its travel direction.
 - Traffic, calls and the rival still use the blockout district road graph, so they only run there:
   `godot -- --district` (every `--scenario` uses the district automatically).
 
@@ -50,6 +57,7 @@ The game starts on a real city map generated from OpenStreetMap (Tlalpan, CDMX) 
 cd game
 godot --headless --script res://tests/test_map.gd         # map data, import settings, class ids, spawn, POIs
 godot --headless --script res://tests/test_map_drive.gd   # ambulance vs buildings, surface slowdown
+godot --headless --script res://tests/test_roads.gd       # road graph vs collision grid, spawn, routing
 godot --headless -- --autodrive --quit-after=1800         # scripted drive on the map
 ```
 

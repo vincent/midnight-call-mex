@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://scripts/world/map_surface.gd" id="2_surface"]
 [ext_resource type="Script" path="res://scripts/world/map_furniture.gd" id="3_furniture"]
 [ext_resource type="Script" path="res://scripts/world/map_pois.gd" id="4_pois"]
+[ext_resource type="Script" path="res://scripts/world/road_graph.gd" id="5_roads"]
 
 [node name="Map" type="Node2D"]
 script = ExtResource("1_streamer")
@@ -16,3 +17,7 @@ script = ExtResource("3_furniture")
 
 [node name="PoiOverlay" type="Node2D" parent="."]
 script = ExtResource("4_pois")
+
+[node name="Roads" type="Node2D" parent="."]
+script = ExtResource("5_roads")
+debug_toggle_action = &"debug_roads"

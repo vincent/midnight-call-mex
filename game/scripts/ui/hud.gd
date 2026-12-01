@@ -11,6 +11,7 @@ var ambulance: Ambulance
 var calls: CallManager
 var rival: Rival
 var district: District
+var roads: RoadGraph   ## Map mode only.
 var traffic: Array[TrafficCar] = []
 var show_debug := false
 
@@ -233,6 +234,18 @@ func _draw_minimap() -> void:
 	p.draw_colored_polygon(PackedVector2Array([a + f * 4.0, a - f * 3.0 + f.orthogonal() * 3.0, a - f * 3.0 - f.orthogonal() * 3.0]), Color.WHITE)
 
 
+## Road under the ambulance (debug panel): name, class, speed limit, oneway.
+func _road_text() -> String:
+	var hit := roads.nearest_edge(ambulance.global_position)
+	if hit.is_empty() or Tuning.meters(hit.point.distance_to(ambulance.global_position)) > 12.0:
+		return "road: none"
+	var e: Dictionary = roads.edges[hit.edge_id]
+	var label: String = e.name if e.name != null else e["class"]
+	if label.length() > 18:
+		label = label.substr(0, 17) + "…"
+	return "%s %s%s" % [label, ("%dkm/h " % int(e.maxspeed_kph)) if e.maxspeed_kph != null else "", "oneway" if e.oneway else "2-way"]
+
+
 func _draw_debug() -> void:
 	var lines := [
 		"FPS %d" % Engine.get_frames_per_second(),
@@ -243,6 +256,8 @@ func _draw_debug() -> void:
 		"calls %d done / %d lost" % [GameState.calls_done, GameState.calls_lost],
 		"call state %s  next %.1fs" % [CallManager.State.keys()[calls.state], calls.debug_wait()] if calls else "no call manager",
 	]
+	if roads:
+		lines.append(_road_text())
 	_panel.draw_rect(Rect2(330, 92, 146, 12 + lines.size() * 10), Color(0, 0, 0, 0.6))
 	for i in lines.size():
 		_text(Vector2(334, 103 + i * 10), lines[i], 8, Color("#a0ffa0"))

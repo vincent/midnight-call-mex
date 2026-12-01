@@ -4,3 +4,8 @@ game/export/
 *.tmp
 # Prototype screenshots
 /shots/
+# Map pipeline: input extracts, generated output, Python env
+/data/
+/out/
+mapgen/.venv/
+__pycache__/

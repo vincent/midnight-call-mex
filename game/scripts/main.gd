@@ -17,6 +17,7 @@ extends Node2D
 var district: District          ## District mode only.
 var map: MapStreamer            ## Map mode only.
 var map_surface: MapSurface
+var roads: RoadGraph            ## Map mode: road network (res://map/roads.json). F2 draws it.
 var spawn := {}                 ## Map mode: { position, rotation } from MapSurface.find_spawn().
 var ambulance: Ambulance
 var camera: ChaseCamera
@@ -36,8 +37,9 @@ func _ready() -> void:
 		map = null
 	if map:
 		map_surface = map.get_node("Surface") as MapSurface
+		roads = map.get_node("Roads") as RoadGraph
 		Tuning.px_per_m = map.px_per_m
-		spawn = MapSurface.find_spawn(map)
+		spawn = MapSurface.find_spawn(map, Vector2.INF, 4.0, roads)
 		if not spawn.ok:
 			push_warning("Map: no road cell with enough clearance found, spawning at the map center")
 	else:
@@ -96,6 +98,7 @@ func _ready() -> void:
 	hud.calls = calls
 	hud.rival = rival
 	hud.district = district
+	hud.roads = roads
 	hud.traffic = traffic
 	add_child(hud)
 

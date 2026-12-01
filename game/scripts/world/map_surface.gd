@@ -207,8 +207,13 @@ static func map_center(m: MapStreamer) -> Vector2:
 
 ## Player spawn: the road cell closest to `near` (default: map center) with `clearance_m` of drivable
 ## surface all around, facing along the road. Found by sampling class_at() on growing rings.
+## With a loaded RoadGraph, the point must also be on an edge, at least `junction_gap_m` from both of its
+## ends (mid-block, not inside a junction), and the heading is the edge's travel direction (follows oneway).
+## Without one, the heading is the longest straight drivable run through the point.
 ## Returns { ok: bool, position: Vector2, rotation: float }.
-static func find_spawn(m: MapStreamer, near := Vector2.INF, clearance_m := 4.0) -> Dictionary:
+static func find_spawn(m: MapStreamer, near := Vector2.INF, clearance_m := 4.0, roads: RoadGraph = null,
+		junction_gap_m := 15.0) -> Dictionary:
+	var use_graph := roads != null and not roads.edges.is_empty()
 	if near == Vector2.INF:
 		near = map_center(m)
 	var road := int(m.manifest["semantic_classes"]["road"])
@@ -224,7 +229,14 @@ static func find_spawn(m: MapStreamer, near := Vector2.INF, clearance_m := 4.0) 
 			var p := near + Vector2(off) * step
 			if m.class_at(p) != road or not _clear_around(m, p, clearance):
 				continue
-			return {"ok": true, "position": p, "rotation": _road_heading(m, p)}
+			if not use_graph:
+				return {"ok": true, "position": p, "rotation": _road_heading(m, p)}
+			var hit := roads.nearest_edge(p)
+			var length_m := float(roads.edges[hit.edge_id]["length_m"])
+			var t: float = hit.t
+			if hit.point.distance_to(p) > clearance or minf(t, 1.0 - t) * length_m < junction_gap_m:
+				continue
+			return {"ok": true, "position": p, "rotation": roads.edge_heading(hit.edge_id, t)}
 	return {"ok": false, "position": near, "rotation": 0.0}
 
 
