@@ -254,7 +254,7 @@ pixel:
                                  # ground name, else a key of `colors:` above (flat color, e.g. water, rail)
   markings_to_kit: {mark_white: dash_white, mark_yellow: solid_yellow, crosswalk: crosswalk}
   props:
-    roof_per_100m2: 0.5
+    roof_per_100m2: 1.5
     roof_edge_margin_px: 2       # keep props this far inside the parapet
     sidewalk_per_100m_of_road: 2.0
     sidewalk_trees_per_100m_of_road: 0.4
@@ -265,7 +265,7 @@ pixel:
     lamp_spacing_m: 30
     lamp_classes: [primary, secondary, tertiary, residential]
     park_per_100m2: 0.9          # replaces the procedural tree discs (visual only; sem keeps the discs)
-    clothesline_probability: 0.35
+    clothesline_probability: 0.5
     clothesline_min_roof_m2: 60
     stall_every_nth_poi: 4       # deterministic: crc32(seed:stall:osm_id) % N == 0, POIs of the stall's poi_categories
     stall_snap_m: 15             # stall goes on the nearest sidewalk strip point within this distance

@@ -85,6 +85,62 @@ props:
   weight: 2
   min_spacing_px: 10
   solid: false
+- id: roof_fan
+  file: props/roof_fan.png
+  size_px: [4, 4]
+  anchor: [2, 2]
+  where: [roof]
+  weight: 3
+  min_spacing_px: 7
+  solid: false
+- id: antenna
+  file: props/antenna.png
+  size_px: [7, 5]
+  anchor: [3, 2]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: stair_hut
+  file: props/stair_hut.png
+  size_px: [8, 6]
+  anchor: [4, 3]
+  where: [roof]
+  weight: 1
+  min_spacing_px: 16
+  solid: false
+- id: solar_panel
+  file: props/solar_panel.png
+  size_px: [8, 5]
+  anchor: [4, 2]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: pipes
+  file: props/pipes.png
+  size_px: [10, 2]
+  anchor: [5, 1]
+  where: [roof]
+  weight: 1
+  min_spacing_px: 12
+  solid: false
+- id: tinaco_white
+  file: props/tinaco_white.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: tinaco_blue
+  file: props/tinaco_blue.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
 - id: planter
   file: props/planter.png
   size_px: [6, 6]
