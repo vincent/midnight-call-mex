@@ -8,6 +8,11 @@ extends CharacterBody2D
 enum Kind { CAR, TAXI, MICROBUS }
 enum Reaction { NONE, YIELD, FREEZE, IGNORE }
 
+const JUNCTION_LOOKAHEAD := 44.0   ## Start checking this close (px) to the end of the lane.
+const JUNCTION_RADIUS := 32.0      ## Cars within this of the junction point count as inside.
+const JUNCTION_MAX_INSIDE := 2     ## At this many, wait outside.
+const JUNCTION_PATIENCE := 5.0
+
 const CAR_COLORS := [Color("#7a2b35"), Color("#2c4a72"), Color("#bdb7a6"), Color("#3a3a43"), Color("#5f7035"), Color("#8a6a2a")]
 
 var kind := Kind.CAR
@@ -41,6 +46,8 @@ var _jams := 0         ## Consecutive honk-and-nudge attempts that did not clear
 var _color := Color.WHITE
 var _size := Vector2(18, 10)
 var _ahead: ShapeCast2D
+var _junction_wait := 0.0   ## Seconds held back from a crowded junction.
+var _junction_free := 0.0   ## Seconds left of going in regardless.
 
 
 ## Place the car on lane key `key` (see RoadNet), `along` = 0..1 of the way, before adding it to the tree.
@@ -71,6 +78,7 @@ func setup(n: RoadNet, key: Dictionary, along: float, lane: int) -> void:
 func _ready() -> void:
 	_rng.randomize()
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	add_to_group("traffic_cars")
 	collision_layer = 4
 	collision_mask = 1 | 2 | 4 | 8
 	z_index = 2
@@ -186,6 +194,8 @@ func _physics_process(delta: float) -> void:
 		_ghost -= delta
 		if _ghost <= 0.0:
 			collision_mask = 1 | 2 | 4 | 8
+	if not blocked and _junction_crowded(delta):
+		target_speed = 0.0
 	if blocked:
 		target_speed = 0.0
 		_blocked_time += delta
@@ -334,3 +344,30 @@ func _draw() -> void:
 	draw_rect(Rect2(h.x - 1, h.y - 3, 1, 2), Color("#fff3c0"))
 	draw_rect(Rect2(-h.x, -h.y + 1, 1, 2), Color("#a01c1c"))
 	draw_rect(Rect2(-h.x, h.y - 3, 1, 2), Color("#a01c1c"))
+
+
+## True when the car is about to enter a junction that other cars already fill: wait outside instead of
+## adding to the cluster. Gives up after `JUNCTION_PATIENCE` s (then enters anyway, so nothing deadlocks).
+func _junction_crowded(delta: float) -> bool:
+	if _waypoints.size() != 1 or _junction_free > 0.0:
+		_junction_free = maxf(0.0, _junction_free - delta)
+		_junction_wait = 0.0
+		return false
+	var j := _waypoints[0]
+	var d := position.distance_to(j)
+	if d > JUNCTION_LOOKAHEAD or d < 12.0:
+		_junction_wait = 0.0
+		return false
+	var n := 0
+	for o: Node2D in get_tree().get_nodes_in_group("traffic_cars"):
+		if o != self and o.position.distance_to(j) < JUNCTION_RADIUS:
+			n += 1
+	if n < JUNCTION_MAX_INSIDE:
+		_junction_wait = 0.0
+		return false
+	_junction_wait += delta
+	if _junction_wait > JUNCTION_PATIENCE:
+		_junction_wait = 0.0
+		_junction_free = 4.0
+		return false
+	return true

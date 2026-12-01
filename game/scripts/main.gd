@@ -89,6 +89,12 @@ func _ready() -> void:
 	calls.ambulance = ambulance
 	calls.marker = marker
 	add_child(calls)
+	if map:
+		var zones := ServiceZones.new()
+		zones.map = map
+		zones.ambulance = ambulance
+		zones.calls = calls
+		map.add_child(zones)
 	if Tuning.rival_enabled:
 		rival = Rival.new()
 		rival.nav = nav

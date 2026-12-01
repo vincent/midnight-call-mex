@@ -1,8 +1,8 @@
 class_name MapPois
 extends Node2D
-## Debug overlay for the map's POIs (pois.json, loaded by MapStreamer): names of the POIs near the
-## streamer's target, drawn in the world. Toggled with F1 (the "debug_toggle" action, same key as the
-## HUD debug panel). Also shows the nearest POI of a few categories.
+## Labels for the map's POIs (pois.json, loaded by MapStreamer): names of the POIs near the
+## streamer's target, drawn in the world. Always shown. F1 (the "debug_toggle" action, same key as the HUD
+## debug panel) also toggles guide lines to the nearest POI of a few categories.
 ##
 ## Example helper: MapPois.nearest_of(map, from, "health") -> the closest hospital/clinic/pharmacy...
 
@@ -16,15 +16,16 @@ const CATEGORY_COLORS := {
 @export var map: MapStreamer                 ## Defaults to the parent node.
 @export var radius_m := 60.0                 ## POIs closer than this to the target are labeled.
 @export var nearest_categories: PackedStringArray = ["health", "fuel", "food"]
-@export var visible_on_start := false
+@export var show_nearest_on_start := false   ## F1 toggles the "nearest of category" guide lines.
 
 var _font: Font
+var _show_nearest := false
 
 
 func _ready() -> void:
 	if map == null:
 		map = get_parent() as MapStreamer
-	visible = visible_on_start
+	_show_nearest = show_nearest_on_start
 	z_index = 50
 	z_as_relative = false
 	_font = ThemeDB.fallback_font
@@ -32,12 +33,11 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("debug_toggle"):
-		visible = not visible
+		_show_nearest = not _show_nearest
 
 
 func _process(_dt: float) -> void:
-	if visible:
-		queue_redraw()
+	queue_redraw()
 
 
 ## Nearest POI of `category` ("food", "shop", "health", "education", "fuel", ...; "" = any) to `from`.
@@ -66,6 +66,8 @@ func _draw() -> void:
 			label = label.substr(0, 27) + "…"
 		draw_string(_font, pos + Vector2(4, 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color(0, 0, 0, 0.8))
 		draw_string(_font, pos + Vector2(3, 3), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, c)
+	if not _show_nearest:
+		return
 	# Nearest POI per category: a line from the player and a distance tag.
 	for cat in nearest_categories:
 		var n := nearest_of(map, at, cat)

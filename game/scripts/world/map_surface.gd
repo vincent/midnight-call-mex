@@ -32,8 +32,8 @@ extends Node
 		medians_solid = v
 		if is_node_ready():
 			_rebuild_solid_set()
-## Solid props from props.json block vehicles.
-@export var props_solid := true:
+## Solid props from props.json block vehicles (off by default: F4 turns them on).
+@export var props_solid := false:
 	set(v):
 		props_solid = v
 		if is_node_ready():

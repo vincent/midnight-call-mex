@@ -29,3 +29,10 @@ Open items and known limits, not yet scheduled.
   stair steps along diagonal building edges. Accepted for now.
 - **Not checked on a real display.** Map rendering, the F1 POI overlay, the signal markers and frame
   time were only verified headless (no X libraries on the dev box).
+
+## Ideas
+
+- **Reaction lines when passing known points.** Trigger a short radio/crew line when the ambulance passes
+  close to a known POI (name match on `pois.json`): taqueria, tacos, panaderia, periodicos, pizza, cafe
+  (e.g. the crew getting hungry, "ese olor a pan recién hecho..."). Needs a per-category cooldown so lines don't
+  repeat, and lines in `data/` next to `calls.json` (es/en like the radio). Could reuse `CallManager.radio`/`toast`.
