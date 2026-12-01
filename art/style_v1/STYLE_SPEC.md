@@ -156,3 +156,5 @@ All ground textures tile in both directions; any feature that crosses an edge wr
   - The sidewalk tile has a light two-pixel speck that visibly repeats every 16 px.
   - The palm reads more as a clean 8-point star than a feathery crown.
   - The 12×10 stall is small next to the mood references.
+
+- **Update (kit v1):** image models were used after all, as a source only: output is supersampled, palette-snapped and checked (`tools/artgen_ai/`), so size and palette stay exact. Tiny or joint-based assets (sidewalk, <=8 px props) stay procedural.

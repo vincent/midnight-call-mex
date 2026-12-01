@@ -7,6 +7,7 @@ stays the same.
 | Folder / file | What |
 |---|---|
 | `placeholder/` | Procedural stand-in art on the style v1 palette (`art/style_v1/STYLE_SPEC.md`): flat, muted, 2-3 tones per material |
+| `v1/` | First real-art pass: AI-generated (see `art/gen_raw/README.md`), same schema, placeholder fallbacks for the rest |
 | `debug/` | Same schema, names and sizes, but LOUD (see below). Use it to integration-test the renderer |
 | `kit.py` | `load_kit(path) -> Kit` (dataclasses) plus validation. **This is what the renderer imports** |
 | `kit_check.py` | Standalone validator with a readable report. Exits non-zero on any failure |

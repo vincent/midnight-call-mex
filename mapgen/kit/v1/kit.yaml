@@ -1,0 +1,230 @@
+# Schema: see mapgen/kit/README.md. Scale: 4 px per meter, 1 px = 25 cm.
+version: 1
+px_per_m: 4
+tile_px: 16
+palette: ['#14161c', '#23262e', '#2f333c', '#3d424c', '#555b66', '#737a85', '#959ca6', '#bfc4c9', '#ebe8e0', '#4a2522', '#6e3a2e',
+  '#924f3a', '#b56c4b', '#d4946a', '#1e3a42', '#2c5459', '#3f7470', '#66998c', '#1b3324', '#2a4d2e', '#3f6e37', '#6a9442',
+  '#a3b956', '#7a2430', '#c8423b', '#e8803a', '#f2c14e', '#5a4a3c', '#7d6a54', '#a38c6c', '#d65b8f', '#4f7fc2']
+ground:
+  asphalt: [ground/asphalt_0.png, ground/asphalt_1.png, ground/asphalt_2.png]
+  cobblestone: [ground/cobblestone_0.png, ground/cobblestone_1.png, ground/cobblestone_2.png]
+  sidewalk: [ground/sidewalk_0.png, ground/sidewalk_1.png, ground/sidewalk_2.png]
+  dirt: [ground/dirt_0.png, ground/dirt_1.png, ground/dirt_2.png]
+  grass: [ground/grass_0.png, ground/grass_1.png, ground/grass_2.png]
+  ground: [ground/ground_0.png, ground/ground_1.png, ground/ground_2.png]
+  parking: [ground/parking_0.png, ground/parking_1.png, ground/parking_2.png]
+edges:
+  road|sidewalk: {highlight: '#bfc4c9', shadow: '#23262e'}
+  sidewalk|ground: {highlight: '#bfc4c9', shadow: '#555b66'}
+  building|any: {highlight: '#959ca6', shadow: '#23262e', width_px: 2}
+roofs:
+- id: terracotta
+  fill: [roofs/terracotta_0.png, roofs/terracotta_1.png]
+  parapet: '#d4946a'
+  parapet_width_px: 2
+- id: slate
+  fill: [roofs/slate_0.png, roofs/slate_1.png]
+  parapet: '#66998c'
+  parapet_width_px: 2
+- id: concrete
+  fill: [roofs/concrete_0.png, roofs/concrete_1.png]
+  parapet: '#bfc4c9'
+  parapet_width_px: 2
+- id: tar
+  fill: [roofs/tar_0.png, roofs/tar_1.png]
+  parapet: '#3d424c'
+  parapet_width_px: 2
+- id: teal
+  fill: [roofs/teal_0.png, roofs/teal_1.png]
+  parapet: '#bfc4c9'
+  parapet_width_px: 2
+- id: sand
+  fill: [roofs/sand_0.png, roofs/sand_1.png]
+  parapet: '#d4946a'
+  parapet_width_px: 2
+props:
+- id: water_tank
+  file: props/water_tank.png
+  size_px: [8, 8]
+  anchor: [4, 4]
+  where: [roof]
+  weight: 3
+  min_spacing_px: 14
+  solid: false
+- id: dish
+  file: props/dish.png
+  size_px: [4, 4]
+  anchor: [2, 2]
+  where: [roof]
+  weight: 3
+  min_spacing_px: 6
+  solid: false
+- id: ac_unit
+  file: props/ac_unit.png
+  size_px: [4, 3]
+  anchor: [2, 1]
+  where: [roof]
+  weight: 4
+  min_spacing_px: 6
+  solid: false
+- id: crate_stack
+  file: props/crate_stack.png
+  size_px: [5, 4]
+  anchor: [2, 2]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 8
+  solid: false
+- id: skylight
+  file: props/skylight.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: roof_fan
+  file: props/roof_fan.png
+  size_px: [4, 4]
+  anchor: [2, 2]
+  where: [roof]
+  weight: 3
+  min_spacing_px: 7
+  solid: false
+- id: antenna
+  file: props/antenna.png
+  size_px: [7, 5]
+  anchor: [3, 2]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: stair_hut
+  file: props/stair_hut.png
+  size_px: [8, 6]
+  anchor: [4, 3]
+  where: [roof]
+  weight: 1
+  min_spacing_px: 16
+  solid: false
+- id: solar_panel
+  file: props/solar_panel.png
+  size_px: [8, 5]
+  anchor: [4, 2]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: pipes
+  file: props/pipes.png
+  size_px: [10, 2]
+  anchor: [5, 1]
+  where: [roof]
+  weight: 1
+  min_spacing_px: 12
+  solid: false
+- id: tinaco_white
+  file: props/tinaco_white.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: tinaco_blue
+  file: props/tinaco_blue.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [roof]
+  weight: 2
+  min_spacing_px: 10
+  solid: false
+- id: planter
+  file: props/planter.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [sidewalk]
+  weight: 2
+  min_spacing_px: 10
+  solid: true
+  footprint_px: [4, 4]
+- id: bench
+  file: props/bench.png
+  size_px: [8, 3]
+  anchor: [4, 1]
+  where: [sidewalk]
+  weight: 1
+  min_spacing_px: 12
+  solid: true
+- id: bollard
+  file: props/bollard.png
+  size_px: [2, 2]
+  anchor: [1, 1]
+  where: [sidewalk]
+  weight: 2
+  min_spacing_px: 6
+  solid: true
+- id: trash_bin
+  file: props/trash_bin.png
+  size_px: [3, 3]
+  anchor: [1, 1]
+  where: [sidewalk]
+  weight: 2
+  min_spacing_px: 8
+  solid: true
+- id: lamp
+  file: props/lamp.png
+  size_px: [6, 6]
+  anchor: [1, 5]
+  where: [sidewalk]
+  weight: 2
+  min_spacing_px: 24
+  solid: true
+  footprint_px: [2, 2]
+clothesline:
+  pole: props/pole.png
+  line_color: '#bfc4c9'
+  hang_colors: ['#d65b8f', '#4f7fc2', '#f2c14e']
+  span_m: [4, 10]
+vegetation:
+- id: palm
+  file: vegetation/palm_0.png
+  size_px: [20, 20]
+  anchor: [10, 10]
+  where: [median, park, sidewalk]
+  weight: 3
+  min_spacing_px: 16
+- id: tree
+  files: [vegetation/tree_0.png, vegetation/tree_1.png]
+  size_px: [20, 20]
+  anchor: [10, 10]
+  where: [park, sidewalk]
+  weight: 3
+  min_spacing_px: 16
+- id: shrub
+  file: vegetation/shrub_0.png
+  size_px: [6, 6]
+  anchor: [3, 3]
+  where: [park, median]
+  weight: 4
+  min_spacing_px: 6
+vehicles:
+  car:
+    files: [vehicles/car_0.png, vehicles/car_1.png, vehicles/car_2.png, vehicles/car_3.png]
+    size_px: [18, 8]
+  ambulance:
+    file: vehicles/ambulance.png
+    size_px: [22, 8]
+  bus:
+    file: vehicles/bus.png
+    size_px: [48, 10]
+stalls:
+- id: food_stall
+  file: stalls/food_stall.png
+  size_px: [12, 10]
+  anchor: [6, 9]
+  where: [sidewalk]
+  weight: 1
+  min_spacing_px: 24
+  poi_categories: [food, shop]
+markings: {dash_white: '#bfc4c9', solid_yellow: '#f2c14e', crosswalk: '#ebe8e0'}
