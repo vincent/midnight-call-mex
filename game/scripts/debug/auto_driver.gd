@@ -129,13 +129,16 @@ func _report() -> void:
 		if traffic[i].global_position.distance_to(_traffic_start[i]) > 40.0:
 			moved += 1
 	print("=== AUTODRIVE REPORT ===")
-	print("money: %s  calls done: %d  lost: %d  last pay: %s" % [GameState.money_text(GameState.money), GameState.calls_done, GameState.calls_lost, main.calls.last_pay])
-	print("call state at end: %s  paused: %s" % [CallManager.State.keys()[main.calls.state], get_tree().paused])
+	if main.calls:
+		print("money: %s  calls done: %d  lost: %d  last pay: %s" % [GameState.money_text(GameState.money), GameState.calls_done, GameState.calls_lost, main.calls.last_pay])
+		print("call state at end: %s  paused: %s" % [CallManager.State.keys()[main.calls.state], get_tree().paused])
+	if main.map:
+		print("map: spawn %s  final surface %s (speed factor %.2f)" % [main.spawn.position, main.map.class_name_at(amb.global_position), main.map_surface.factor_of(amb)])
 	print("clock: %s" % GameState.clock_text())
 	if main.rival:
 		print("rival: wins %d, losses %d, state %s, damage %.0f" % [main.rival.wins, main.rival.losses, Rival.State.keys()[main.rival.state], main.rival.body.damage])
 	print("frames: %d (%.1f s)" % [_frames, _t])
-	print("distance: %.0f px  max speed: %.0f px/s (%.0f km/h)" % [_distance, _max_speed, _max_speed * 0.5])
+	print("distance: %.0f px  max speed: %.0f px/s (%.0f km/h)" % [_distance, _max_speed, Tuning.kmh(_max_speed)])
 	print("drift time: %.2f s  crashes: %d  damage: %.1f" % [_drift_time, _crashes, amb.damage])
 	print("final pos: %s  siren: %s" % [amb.global_position, amb.siren_on])
 	var late := 0

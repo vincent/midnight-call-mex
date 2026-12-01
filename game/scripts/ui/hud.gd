@@ -94,7 +94,7 @@ func _draw_hud() -> void:
 func _draw_vehicle_box() -> void:
 	var p := _panel
 	p.draw_rect(Rect2(4, 4, 96, 40), Color(0, 0, 0, 0.55))
-	_text(Vector2(9, 16), "%3d km/h" % int(absf(ambulance.forward_speed) * 0.5), 11)
+	_text(Vector2(9, 16), "%3d km/h" % int(Tuning.kmh(absf(ambulance.forward_speed))), 11)
 	_text(Vector2(9, 29), "DAMAGE", 8, Color("#bbbbbb"))
 	var frac := ambulance.damage / 100.0
 	p.draw_rect(Rect2(46, 23, 48, 5), Color("#222228"))
@@ -151,7 +151,7 @@ func _draw_objective() -> void:
 
 
 func _meters(world: Vector2) -> int:
-	return int(ambulance.global_position.distance_to(world) * 0.5)
+	return int(Tuning.meters(ambulance.global_position.distance_to(world)))
 
 
 ## Arrow on the screen edge pointing to an off-screen target.

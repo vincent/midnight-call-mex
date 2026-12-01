@@ -4,6 +4,7 @@ Night-shift private ambulance survival in pixel-art Mexico City.
 
 - `CONCEPT.md` — game concept and decisions
 - `PROTOTYPE_PLAN.md` — prototype milestones
+- `PENDING.md` — open items and known limits
 - `game/` — Godot 4 project
 
 ## Run the prototype
@@ -26,6 +27,31 @@ Night-shift private ambulance survival in pixel-art Mexico City.
 | Quit | Esc | |
 
 Keys use physical positions: on AZERTY, use ZQSD.
+
+## City map
+
+The game starts on a real city map generated from OpenStreetMap (Tlalpan, CDMX) by the external
+`mapgen` pipeline. Map data © OpenStreetMap contributors (ODbL).
+
+- `game/map/`: generated data (`manifest.json`, `tiles/`, `sem/`, `pois.json`, `furniture.json`).
+  **Read-only**: never edit it by hand, regenerate it instead (replacing the whole folder is fine).
+- `game/scenes/map.tscn`: MapStreamer + surface, furniture and POI overlay, instanced in `main.tscn`.
+- Everything (sizes, chunk list, class ids) is read from `manifest.json`; regenerating needs no code change.
+  New PNGs import with the project defaults (lossless, no mipmaps, no VRAM compression). The semantic
+  grid must stay lossless: `tests/test_map.gd` checks every chunk byte for byte.
+- Buildings, water, trees, steps and outside-the-map cells are solid. Sidewalks, paths, grass and bare
+  ground slow you down (factors exported on `Map/Surface` in `scenes/map.tscn`).
+- Scale: 4 px = 1 m (a 24 px ambulance is 6 m long).
+- F1 also shows nearby POI names and the nearest health / fuel / food POI.
+- Traffic, calls and the rival still use the blockout district road graph, so they only run there:
+  `godot -- --district` (every `--scenario` uses the district automatically).
+
+```sh
+cd game
+godot --headless --script res://tests/test_map.gd         # map data, import settings, class ids, spawn, POIs
+godot --headless --script res://tests/test_map_drive.gd   # ambulance vs buildings, surface slowdown
+godot --headless -- --autodrive --quit-after=1800         # scripted drive on the map
+```
 
 ## Tuning
 

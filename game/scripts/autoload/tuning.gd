@@ -1,6 +1,9 @@
 extends Node
 ## Every gameplay tuning value lives here (see PROTOTYPE_PLAN.md, "Key data to tune").
-## Units: pixels, seconds. 1 px/s ≈ 0.5 km/h on the HUD.
+## Units: pixels, seconds. Scale: px_per_m pixels = 1 m (4 → 1 px/s = 0.9 km/h, 230 px/s ≈ 207 km/h).
+
+# --- Scale ----------------------------------------------------------------
+var px_per_m := 4.0               ## Overridden by the map manifest in map mode (main.gd).
 
 # --- Ambulance driving ---------------------------------------------------
 var max_speed := 230.0            ## Top forward speed (px/s).
@@ -90,3 +93,12 @@ var siren_radius := 140.0
 var siren_yield_chance := 0.7     ## Pull over and slow down.
 var siren_freeze_chance := 0.2    ## Panic and stop dead. The rest ignore you.
 var honk_after_blocked := 2.5     ## Seconds blocked before honking and nudging forward.
+
+
+## Conversions for display (HUD, radio, reports).
+func kmh(px_per_s: float) -> float:
+	return px_per_s / px_per_m * 3.6
+
+
+func meters(px: float) -> float:
+	return px / px_per_m

@@ -1,6 +1,9 @@
 extends Node2D
 ## Prototype — M1 driving sandbox + M2 call loop.
-## Builds the district, the ambulance, traffic, the call manager, the camera and the HUD.
+## Builds the world, the ambulance, traffic, the call manager, the camera and the HUD.
+##
+## World: the generated city map (res://scenes/map.tscn, child "Map") by default. Traffic, the call loop
+## and the rival still need the blockout District road graph, so they only run in district mode.
 ##
 ## Command-line options (after `--`), used for automated checks:
 ##   --autodrive           scripted driving instead of player input
@@ -9,8 +12,12 @@ extends Node2D
 ##   --screenshot-frame=N  when to take it (default 180)
 ##   --scenario=NAME       ram, ram-rival, call, call-bad, idle, preview (see AutoDriver)
 ##   --follow-rival        camera follows the rival ambulance
+##   --district            use the procedural blockout District instead of the map (implied by --scenario)
 
-var district: District
+var district: District          ## District mode only.
+var map: MapStreamer            ## Map mode only.
+var map_surface: MapSurface
+var spawn := {}                 ## Map mode: { position, rotation } from MapSurface.find_spawn().
 var ambulance: Ambulance
 var camera: ChaseCamera
 var hud: Hud
@@ -23,8 +30,19 @@ var cli := {}
 
 func _ready() -> void:
 	_parse_cli()
-	district = District.new()
-	add_child(district)
+	map = get_node_or_null("Map") as MapStreamer
+	if map and (cli.has("district") or cli.has("scenario") or map.manifest.is_empty()):
+		map.free()   # every --scenario relies on the District road graph
+		map = null
+	if map:
+		map_surface = map.get_node("Surface") as MapSurface
+		Tuning.px_per_m = map.px_per_m
+		spawn = MapSurface.find_spawn(map)
+		if not spawn.ok:
+			push_warning("Map: no road cell with enough clearance found, spawning at the map center")
+	else:
+		district = District.new()
+		add_child(district)
 
 	var skids := SkidMarks.new()
 	skids.z_index = 1
@@ -32,31 +50,37 @@ func _ready() -> void:
 
 	ambulance = Ambulance.new()
 	ambulance.skid_layer = skids
-	ambulance.position = district.player_start()
+	ambulance.position = _player_start()
+	ambulance.rotation = spawn.get("rotation", 0.0)
 	add_child(ambulance)
 	GameState.player = ambulance
-
-	_spawn_traffic()
+	if map:
+		map.target = ambulance
+		map_surface.track(ambulance)
+	else:
+		_spawn_traffic()
 
 	camera = ChaseCamera.new()
 	camera.target = ambulance
-	camera.limit_left = 0
-	camera.limit_top = 0
-	camera.limit_right = int(district.map_size.x)
-	camera.limit_bottom = int(district.map_size.y)
+	var bounds := MapSurface.map_rect(map) if map else Rect2(Vector2.ZERO, district.map_size)
+	camera.limit_left = int(bounds.position.x)
+	camera.limit_top = int(bounds.position.y)
+	camera.limit_right = int(bounds.end.x)
+	camera.limit_bottom = int(bounds.end.y)
 	add_child(camera)
 	camera.snap()
 	ambulance.crashed.connect(func(impact: float, _at: Vector2) -> void:
 		camera.add_shake(impact * Tuning.shake_per_impact))
 
-	marker = CallMarker.new()
-	add_child(marker)
-	calls = CallManager.new()
-	calls.district = district
-	calls.ambulance = ambulance
-	calls.marker = marker
-	add_child(calls)
-	if Tuning.rival_enabled:
+	if district:
+		marker = CallMarker.new()
+		add_child(marker)
+		calls = CallManager.new()
+		calls.district = district
+		calls.ambulance = ambulance
+		calls.marker = marker
+		add_child(calls)
+	if district and Tuning.rival_enabled:
 		rival = Rival.new()
 		rival.district = district
 		rival.calls = calls
@@ -88,10 +112,14 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_car"):
-		ambulance.reset_to(district.player_start())
+		ambulance.reset_to(_player_start(), spawn.get("rotation", 0.0))
 		camera.snap()
 	elif event.is_action_pressed("quit"):
 		get_tree().quit()
+
+
+func _player_start() -> Vector2:
+	return spawn.position if map else district.player_start()
 
 
 func _spawn_traffic() -> void:

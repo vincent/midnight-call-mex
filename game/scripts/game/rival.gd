@@ -55,7 +55,7 @@ func status_text() -> String:
 		State.REACTING:
 			return "%s escuchó la llamada" % SHORT
 		State.RACING:
-			return "%s a %d m" % [SHORT, int(body.global_position.distance_to(pilot.destination()) * 0.5)]
+			return "%s a %d m" % [SHORT, int(Tuning.meters(body.global_position.distance_to(pilot.destination())))]
 		State.LOADING, State.TO_HOSPITAL:
 			return "%s ocupado" % SHORT
 		_:
