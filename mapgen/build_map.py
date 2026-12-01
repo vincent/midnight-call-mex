@@ -4,6 +4,7 @@ build_map.py - OSM GeoPackage -> top-down game map (visual chunks + collision gr
 
 Usage:
     python3 build_map.py INPUT [--config style.yaml] [--out out_dir] [--workers N]
+                         [--rotate-deg DEG|auto] [--rotate-pivot E,N|auto] [--frame-from OLD/manifest.json]
 
 INPUT is a BBBike/OSM GeoPackage (.gpkg) or the .zip BBBike gives you (the extract outline
 in its README is used as a mask when present).
@@ -38,6 +39,7 @@ import numpy as np
 import pandas as pd
 import pyogrio
 import shapely
+import shapely.affinity
 import yaml
 from PIL import Image, ImageChops, ImageDraw
 from pyproj import Transformer
@@ -195,6 +197,110 @@ def read_layers(gpkg):
             log(f"warning: layer '{n}' missing")
             out[n] = None
     return out
+
+
+# --------------------------------------------------------------------------- map frame (rotation)
+#
+# Convention: the whole map is rotated ONCE, right after projection to UTM, about a pivot (E, N) in the UTM
+# east/north plane. Positive rotate_deg = counter-clockwise as seen on screen with north up (the
+# shapely.affinity.rotate convention). A street with bearing +a (degrees CCW from east) becomes horizontal
+# when rotated by -a. Everything downstream works in the rotated frame; only to_lonlat() un-rotates.
+
+def rotate_xy(e, n, deg, pe, pn):
+    """Rotate (e, n) by `deg` CCW about (pe, pn). Same convention as shapely.affinity.rotate."""
+    t = math.radians(deg)
+    c, s = math.cos(t), math.sin(t)
+    de, dn = e - pe, n - pn
+    return pe + de * c - dn * s, pn + de * s + dn * c
+
+
+def road_segments(lines, classes):
+    """Per-segment bearing folded mod 90 (degrees, [0, 90)) and length of all `highway in classes` lines."""
+    if lines is None or not len(lines) or "highway" not in lines.columns:
+        return np.empty(0), np.empty(0)
+    geoms = lines.geometry[lines["highway"].isin(list(classes))].values
+    geoms = shapely.get_parts(np.asarray(geoms, dtype=object))
+    geoms = geoms[shapely.get_type_id(geoms) == 1]          # LineStrings only
+    if not len(geoms):
+        return np.empty(0), np.empty(0)
+    xy, idx = shapely.get_coordinates(geoms, return_index=True)
+    same = idx[1:] == idx[:-1]
+    d = np.diff(xy, axis=0)[same]
+    length = np.hypot(d[:, 0], d[:, 1])
+    ok = length > 0
+    bearing = np.degrees(np.arctan2(d[ok, 1], d[ok, 0])) % 90.0
+    return bearing, length[ok]
+
+
+def aligned_share(bearing, length, rot_deg, tol):
+    """Share of total length within `tol` degrees of an axis after rotating by rot_deg."""
+    if not len(length):
+        return None
+    f = (bearing + rot_deg) % 90.0
+    dev = np.minimum(f, 90.0 - f)
+    return float(length[dev <= tol].sum() / length.sum())
+
+
+def auto_rotation(bearing, length, tol, step):
+    """Rotation in (-45, 45] maximizing the aligned share; ties -> smallest |rotation|, then the positive one."""
+    n = max(1, int(round(90.0 / step)))
+    best = None
+    for k in range(n):
+        r = round(k * step, 6)
+        rr = r - 90.0 if r > 45.0 else r
+        share = aligned_share(bearing, length, r, tol)
+        key = (round(share, 12), -abs(rr), rr)
+        if best is None or key > best[0]:
+            best = (key, rr)
+    return best[1]
+
+
+def resolve_frame(cfg, args, lines, mask, data_bounds):
+    """Decide rotate_deg + pivot from style.yaml map_frame, --frame-from, --rotate-deg, --rotate-pivot.
+    Precedence: explicit CLI flags > --frame-from manifest > style.yaml. All geometry is unrotated UTM here."""
+    fc = cfg.get("map_frame") or {}
+    ac = fc.get("auto") or {}
+    rot = fc.get("rotate_deg", 0)
+    pivot = fc.get("rotate_pivot", "auto")
+    if args.frame_from:
+        fr = json.loads(Path(args.frame_from).read_text()).get("frame")
+        if not fr:
+            sys.exit(f"--frame-from: no 'frame' in {args.frame_from}")
+        rot, pivot = float(fr["rotate_deg"]), [float(fr["pivot_e"]), float(fr["pivot_n"])]
+        log(f"frame from {args.frame_from}: rotate {rot} deg about {pivot}")
+    if args.rotate_deg is not None:
+        rot = args.rotate_deg
+    if args.rotate_pivot is not None:
+        pivot = args.rotate_pivot if args.rotate_pivot == "auto" else [float(v) for v in args.rotate_pivot.split(",")]
+
+    # pivot (computed before rotation, whole meters when automatic)
+    if pivot == "auto":
+        minx, miny, maxx, maxy = mask.bounds if mask is not None else data_bounds
+        pe, pn = float(round((minx + maxx) / 2)), float(round((miny + maxy) / 2))
+    else:
+        if not (isinstance(pivot, (list, tuple)) and len(pivot) == 2):
+            sys.exit(f"map_frame.rotate_pivot must be 'auto' or [easting, northing], got {pivot!r}")
+        pe, pn = float(pivot[0]), float(pivot[1])
+
+    tol = float(ac.get("tolerance_deg", 5))
+    step = float(ac.get("round_to_deg", 0.5))
+    classes = ac.get("classes") or [c for c, s in cfg["roads"].items() if s.get("kind", "road") == "road"]
+    bearing, length = road_segments(lines, classes)
+    is_auto = str(rot).strip().lower() == "auto"
+    if is_auto:
+        rot = auto_rotation(bearing, length, tol, step) if len(length) else 0.0
+    try:
+        rot = float(rot)
+    except (TypeError, ValueError):
+        sys.exit(f"map_frame.rotate_deg must be a number or 'auto', got {rot!r}")
+    before = aligned_share(bearing, length, 0.0, tol)
+    after = aligned_share(bearing, length, rot, tol)
+    fmt = lambda v: "n/a" if v is None else f"{v * 100:.1f}%"
+    log(f"map frame: rotate {rot:+g} deg ({'auto' if is_auto else 'fixed'}) about E={pe:.0f} N={pn:.0f}; "
+        f"aligned share (+-{tol:g} deg, {len(length)} segments) {fmt(before)} -> {fmt(after)}")
+    return dict(rotate_deg=rot, pivot_e=pe, pivot_n=pn, auto=is_auto,
+                aligned_share_before=None if before is None else round(before, 4),
+                aligned_share_after=None if after is None else round(after, 4))
 
 
 # --------------------------------------------------------------------------- geometry prep
@@ -694,7 +800,11 @@ def categorize(tags, cats):
     return None
 
 
-def build_pois(points, polys, cfg, to_world, to_lonlat):
+def build_pois(points, polys, cfg, to_world, to_lonlat, frame=None):
+    """frame: None when the map is not rotated, else (rotate_fwd, utm_to_lonlat). Rows then carry their
+    unrotated geometry in `geom0`: the POI anchor (representative_point is orientation dependent) and lon/lat
+    come from the unrotated geometry, so they are exactly those of an unrotated build; x/y use the anchor
+    rotated into the map frame."""
     cats = cfg["poi_categories"]
     unnamed_ok = set(cfg.get("poi_include_unnamed", []))
     items = []
@@ -716,7 +826,14 @@ def build_pois(points, polys, cfg, to_world, to_lonlat):
         number = getattr(row, "addr_housenumber", None)
         addr = " ".join(str(x) for x in (street, number) if is_set(x)) or None
         e, n = geom.x, geom.y
-        lon, lat = to_lonlat(e, n)
+        g0 = getattr(row, "geom0", None) if frame is not None else None
+        if g0 is not None:
+            a0 = g0.representative_point() if source == "area" else g0
+            lon, lat = frame[1](a0.x, a0.y)
+            if source == "area":
+                e, n = frame[0](a0.x, a0.y)
+        else:
+            lon, lat = to_lonlat(e, n)
         x, y = to_world(e, n)
         items.append(dict(name=label, category=cat, key=k, value=v, address=addr, source=source,
                           osm_id=row.oid, lon=round(lon, 6), lat=round(lat, 6),
@@ -911,6 +1028,12 @@ def main():
     ap.add_argument("--out", default="map_out")
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--limit-chunks", type=int, default=0, help="debug: only render the first N chunks")
+    ap.add_argument("--rotate-deg", default=None,
+                    help="override map_frame.rotate_deg: degrees CCW (number) or 'auto'")
+    ap.add_argument("--rotate-pivot", default=None,
+                    help="override map_frame.rotate_pivot: 'E,N' in UTM meters, or 'auto'")
+    ap.add_argument("--frame-from", default=None, metavar="MANIFEST",
+                    help="reuse rotate_deg + pivot from an earlier manifest.json (same frame for adjacent extracts)")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -960,12 +1083,29 @@ def main():
         if df is not None:
             df["geometry"] = df.geometry.apply(lambda g: shapely.make_valid(g) if g is not None and not g.is_valid else g)
 
-    # ---- mask + grid
+    # ---- mask
     mask = None
     ml = read_mask_lonlat(readme)
     if ml is not None:
         mask = gpd.GeoSeries([ml], crs=4326).to_crs(epsg).iloc[0]
         log("using BBBike extract outline as mask")
+
+    # ---- map frame: rotate everything (lines, polygons, points, mask) once, about the pivot, before the mask,
+    # bounds, grid or any classification is used. Downstream code only ever sees the rotated frame.
+    b = np.array([l.total_bounds for l in (lines, polys, points) if l is not None and len(l)])
+    frame = resolve_frame(cfg, args, lines, mask, (b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()))
+    rot, pivot = frame["rotate_deg"], (frame["pivot_e"], frame["pivot_n"])
+    if rot != 0:
+        for df in (polys, points):     # unrotated copy, only for exact POI lon/lat (see build_pois)
+            if df is not None:
+                df["geom0"] = pd.Series(list(df.geometry.values), index=df.index, dtype=object)
+        for df in (lines, polys, points):
+            if df is not None:
+                df["geometry"] = df.geometry.rotate(rot, origin=pivot)
+        if mask is not None:
+            mask = shapely.affinity.rotate(mask, rot, origin=pivot)
+
+    # ---- grid (in the rotated frame)
     if mask is not None:
         minx, miny, maxx, maxy = mask.bounds
     else:
@@ -987,6 +1127,9 @@ def main():
         return (e - origin_e) * ppm, (origin_n - n) * ppm
 
     def to_lonlat(e, n):
+        # (e, n) are rotated-frame meters: undo the map frame rotation first, then the UTM projection
+        if rot != 0:
+            e, n = rotate_xy(e, n, -rot, *pivot)
         return to_ll.transform(e, n)
 
     colors = {k: (rgba(v) if isinstance(v, str) else v) for k, v in cfg["colors"].items() if k != "building_edge_darken"}
@@ -1088,7 +1231,8 @@ def main():
     log(f"trees: {len(trees[0])}")
 
     # ---- POIs + furniture
-    pois = build_pois(points, polys, cfg, to_world, to_lonlat)
+    pois = build_pois(points, polys, cfg, to_world, to_lonlat,
+                      frame=(lambda e, n: rotate_xy(e, n, rot, *pivot), to_ll.transform) if rot != 0 else None)
     furn = []
     if points is not None:
         fpat = {tuple(k.split("=")): v for k, v in cfg["furniture"].items()}
@@ -1160,7 +1304,8 @@ def main():
         px_per_m=ppm, chunk_px=chunk_px, chunk_m=cm,
         semantic_px_per_m=sppm, semantic_px=sem_px,
         origin_e=origin_e, origin_n=origin_n,
-        grid_anchor=dict(gx_min=gx0, gy_max=gy1),
+        grid_anchor=dict(gx_min=gx0, gy_max=gy1),   # in the rotated frame when frame.rotate_deg != 0
+        frame=frame,
         cols=cols_n, rows=rows_n,
         world_size_px=[cols_n * chunk_px, rows_n * chunk_px],
         tile_path="tiles/{col}_{row}.png", semantic_path="sem/{col}_{row}.png", roads_path="roads.json",

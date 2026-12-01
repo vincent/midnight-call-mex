@@ -156,7 +156,17 @@ func meters_to_world(m: float) -> float:
 
 
 ## UTM easting/northing (the manifest's CRS) -> world position.
+## The map may be built in a rotated frame (manifest["frame"]): (e, n) is first rotated by rotate_deg about
+## (pivot_e, pivot_n) in the east/north plane, positive = counter-clockwise with north up (same as the
+## pipeline / shapely.affinity.rotate), then offset by the origin. rotate_deg == 0 skips the rotation.
 func utm_to_world(e: float, n: float) -> Vector2:
+	var frame: Dictionary = manifest.get("frame", {})
+	var rot := deg_to_rad(float(frame.get("rotate_deg", 0.0)))
+	if rot != 0.0:
+		var de := e - float(frame["pivot_e"])
+		var dn := n - float(frame["pivot_n"])
+		e = float(frame["pivot_e"]) + de * cos(rot) - dn * sin(rot)
+		n = float(frame["pivot_n"]) + de * sin(rot) + dn * cos(rot)
 	return Vector2((e - float(manifest["origin_e"])) * px_per_m,
 			(float(manifest["origin_n"]) - n) * px_per_m)
 

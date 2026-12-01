@@ -8,6 +8,19 @@ scale:
 
 seed: 1337               # building colors and tree scatter are seeded: same input -> same output
 
+# ---------------------------------------------------------------- map frame (rotation)
+# Rotate the whole map so the dominant street grid is axis-aligned (cleaner pixel art). Applied once, right
+# after projection to UTM; tiles, grid, POIs, furniture and roads.json all live in the rotated frame.
+# Positive = counter-clockwise as seen with north up (shapely.affinity.rotate). North no longer points up
+# when this is non-zero. CLI: --rotate-deg, --rotate-pivot E,N, --frame-from old/manifest.json.
+map_frame:
+  rotate_deg: 0              # number (degrees CCW), or "auto"
+  rotate_pivot: auto         # "auto" (centre of the extract outline / data bounds, whole meters) or [easting, northing]
+  auto:
+    classes: [motorway, trunk, primary, secondary, tertiary, residential, unclassified, living_street, service]
+    tolerance_deg: 5         # a segment counts as aligned if within this of an axis
+    round_to_deg: 0.5        # search step for the angle
+
 colors:
   ground:        "#3b3e3a"
   grass:         "#3a5a35"

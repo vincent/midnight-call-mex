@@ -25,13 +25,80 @@ mapgen/.venv/bin/python -I mapgen/check_roads.py out/test
 - Style and rules live in `style.yaml`. Edit it and re-run; nothing is hardcoded in the script.
 - Output is deterministic (same input + same config = byte-identical tiles).
 - The chunk grid is anchored to UTM multiples of the chunk size, so the same area always lands on the
-  same grid lines (`grid_anchor` in the manifest).
+  same grid lines (`grid_anchor` in the manifest). When the map is rotated (see below), the anchor is in the
+  rotated frame: same area + same frame = same grid lines.
+
+## Map frame (rotation)
+
+Pixel art looks much cleaner with horizontal/vertical streets, so the whole map can be rotated to make the
+dominant street grid axis-aligned. Config in the `map_frame:` section of `style.yaml`:
+
+```yaml
+map_frame:
+  rotate_deg: 0              # number (degrees), or "auto"
+  rotate_pivot: auto         # "auto" or [easting, northing] in UTM meters
+  auto:
+    classes: [motorway, trunk, primary, secondary, tertiary, residential, unclassified, living_street, service]
+    tolerance_deg: 5         # a segment counts as aligned if within this of an axis
+    round_to_deg: 0.5        # search step
+```
+
+```bash
+python3 build_map.py in.zip --out map_out --rotate-deg auto             # or e.g. --rotate-deg 20.5
+python3 build_map.py in.zip --out map_out --rotate-deg 20 --rotate-pivot 481927,2132262
+```
+
+CLI flags override `style.yaml`; `--rotate-deg` / `--rotate-pivot` also override `--frame-from`.
+With the default `rotate_deg: 0` the output is byte-identical to a build without this feature (the manifest
+only gains the `frame` key).
+
+**When rotated, north no longer points up** in the tiles, the semantic grid or world coordinates. Use
+`manifest.frame` if you need a compass (north is at `rotate_deg` CCW from screen-up).
+
+Conventions:
+
+- The rotation is about the pivot, in the UTM east/north plane. **Positive = counter-clockwise** as seen on
+  screen with north up (the `shapely.affinity.rotate` convention). A street with bearing `+a` (degrees CCW
+  from east) becomes horizontal when rotated by `-a`; `auto` does this for you.
+- It is applied **once, early**: right after the data is projected to UTM and made valid, before the mask,
+  bounds, grid or any classification. Lines, polygons, points and the BBBike outline all rotate together.
+  Everything downstream (tiles, semantic grid, POIs, furniture, `roads.json`) simply lives in the rotated frame.
+- **Auto pivot**: centre of the extract outline bounds (data bounds when there is no outline), computed before
+  rotation and rounded to whole meters. It is written to the manifest so the frame is reproducible.
+- **Auto angle**: every segment of the `auto.classes` roads, length-weighted; bearings folded mod 90°.
+  The angle (searched over 0..90 in `round_to_deg` steps, reported in (-45, 45]) maximizes the share of length
+  within `tolerance_deg` of an axis; ties go to the smallest absolute rotation. The aligned share before/after
+  is logged and stored. Example: a Tlalpan extract has its dominant bearing at ~69.5° (mod 90) and gets
+  `+20.5`, aligned share 8.7% -> 33.0%.
+- **Back to the real world**: `pois.json` `lon`/`lat` are the original, unrotated coordinates (area POIs are
+  anchored in the unrotated frame, so `lon`/`lat` match an unrotated build exactly). World `x`/`y` are rotated-
+  frame pixels. To convert world -> lon/lat yourself: `e = origin_e + x/px_per_m`, `n = origin_n - y/px_per_m`,
+  rotate `(e, n)` by `-rotate_deg` about the pivot, then inverse-UTM (`crs`).
+- **Directions** (crossing `heading` in `furniture.json`, `roads.json` geometry, `RoadGraph.edge_heading`) are
+  computed from the rotated geometry, so they are already in the map frame. Do not add the angle again.
+- Chunk file names and the world convention (x right, y down, 1 unit = 1 px) are unchanged.
+
+### Adjacent extracts in the same frame: `--frame-from`
+
+A later extract of a neighbouring area must use the **same** angle and pivot, or the two maps will not line
+up (an automatic run would pick its own pivot, and maybe a different angle). Copy the frame from the first
+build's manifest:
+
+```bash
+python3 build_map.py north.zip --out out/north --rotate-deg auto
+python3 build_map.py south.zip --out out/south --frame-from out/north/manifest.json
+```
+
+`--frame-from` copies `frame.rotate_deg`, `frame.pivot_e` and `frame.pivot_n` (stored as a fixed angle, so
+`frame.auto` is false). Both maps then share one rotated frame, and because the chunk grid is anchored to
+multiples of the chunk size in that frame, their chunks fall on the same grid lines. Both extracts must
+also share the UTM zone (`crs`).
 
 ## Output
 
 | File | What |
 |---|---|
-| `manifest.json` | CRS, scale, grid origin, chunk list, semantic class ids. The game reads this first. |
+| `manifest.json` | CRS, scale, grid origin, map `frame`, chunk list, semantic class ids. The game reads this first. |
 | `tiles/COL_ROW.png` | Visual chunk, RGBA, 512x512 px = 128 m at the default 4 px/m. Transparent outside the extract. |
 | `sem/COL_ROW.png` | Class grid, 8-bit, 2 cells/m (256x256 per chunk). Value = class id. 0 = outside the map. |
 | `pois.json` | POIs: name, category, OSM key/value, address, lon/lat, world px `x`,`y`. |
@@ -41,7 +108,19 @@ mapgen/.venv/bin/python -I mapgen/check_roads.py out/test
 | `style_used.yaml` | The config that produced this output. |
 
 World coordinates: x right, y down, 1 unit = 1 pixel. Chunk `COL_ROW` covers
-`[COL*512, (COL+1)*512) x [ROW*512, (ROW+1)*512)`.
+`[COL*512, (COL+1)*512) x [ROW*512, (ROW+1)*512)`. With a map rotation these are rotated-frame pixels
+(north is not up).
+
+`manifest.frame` (always present):
+
+```jsonc
+"frame": { "rotate_deg": 20.5, "pivot_e": 481927.0, "pivot_n": 2132262.0,   // UTM meters
+           "auto": true, "aligned_share_before": 0.0873, "aligned_share_after": 0.3295 }  // shares null if no roads
+```
+
+`origin_e`/`origin_n` and `grid_anchor` are in the rotated frame. UTM -> world: rotate `(e, n)` by
+`rotate_deg` about the pivot, then `x = (e - origin_e) * px_per_m`, `y = (origin_n - n) * px_per_m`
+(`MapStreamer.utm_to_world` does this).
 
 ### Semantic classes (ids are stable; change them only in `style.yaml`)
 
@@ -116,6 +195,7 @@ and draws `roads_debug.png` (edges by class over the preview, arrowheads on onew
 
 `godot/map_streamer.gd`: streams chunks around a target node, answers `class_at(world_pos)` /
 `is_drivable(world_pos)` from the semantic grid, and exposes `pois_near()` / `nearest_poi()`.
+`utm_to_world(e, n)` applies `manifest.frame` (rotation about the pivot) before the origin offset.
 
 `godot/road_graph.gd` (`RoadGraph`, a Node2D) loads `res://map/roads.json`:
 
