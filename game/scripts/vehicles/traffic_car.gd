@@ -13,7 +13,14 @@ const JUNCTION_RADIUS := 32.0      ## Cars within this of the junction point cou
 const JUNCTION_MAX_INSIDE := 2     ## At this many, wait outside.
 const JUNCTION_PATIENCE := 5.0
 
-const CAR_COLORS := [Color("#7a2b35"), Color("#2c4a72"), Color("#bdb7a6"), Color("#3a3a43"), Color("#5f7035"), Color("#8a6a2a")]
+
+const TEX_MICROBUS := preload("res://assets/vehicles/microbus.png")
+const TEX_TAXI := preload("res://assets/vehicles/taxi.png")
+const TEX_CARS: Array[Texture2D] = [
+	preload("res://assets/vehicles/car_white.png"),
+	preload("res://assets/vehicles/car_blue.png"),
+	preload("res://assets/vehicles/car_pickup.png"),
+]
 
 var kind := Kind.CAR
 var nav: RoadNet
@@ -43,8 +50,8 @@ var _honk_cooldown := 0.0
 var _overtake := 0.0
 var _ghost := 0.0      ## Seconds left passing through other traffic (breaks gridlock).
 var _jams := 0         ## Consecutive honk-and-nudge attempts that did not clear the block.
-var _color := Color.WHITE
 var _size := Vector2(18, 10)
+var _tex: Texture2D
 var _ahead: ShapeCast2D
 var _junction_wait := 0.0   ## Seconds held back from a crowded junction.
 var _junction_free := 0.0   ## Seconds left of going in regardless.
@@ -85,15 +92,15 @@ func _ready() -> void:
 	match kind:
 		Kind.MICROBUS:
 			_size = Vector2(28, 12)
-			_color = Color("#3f8a57")
+			_tex = TEX_MICROBUS
 			cruise_speed = Tuning.traffic_speed * 0.85
 			mass = Tuning.microbus_mass
 		Kind.TAXI:
-			_color = Color("#e6e1d8")
+			_tex = TEX_TAXI
 			cruise_speed = Tuning.traffic_speed * 1.15
 			mass = Tuning.car_mass
 		_:
-			_color = CAR_COLORS[randi() % CAR_COLORS.size()]
+			_tex = TEX_CARS[randi() % TEX_CARS.size()]
 			cruise_speed = Tuning.traffic_speed
 			mass = Tuning.car_mass
 	cruise_speed += randf_range(-Tuning.traffic_speed_variance, Tuning.traffic_speed_variance)
@@ -327,23 +334,7 @@ func _honk(chance: float) -> void:
 func _draw() -> void:
 	var h := _size * 0.5
 	draw_rect(Rect2(-h + Vector2(1.5, 1.5), _size), Color(0, 0, 0, 0.4))
-	draw_rect(Rect2(-h, _size), _color)
-	match kind:
-		Kind.TAXI:   # CDMX pink-and-white taxi
-			draw_rect(Rect2(h.x - 5, -h.y, 5, _size.y), Color("#d6407a"))
-			draw_rect(Rect2(-h.x, -h.y, 3, _size.y), Color("#d6407a"))
-			draw_rect(Rect2(-1, -2, 2, 4), Color("#f2e9a0"))
-		Kind.MICROBUS:
-			draw_rect(Rect2(-h.x + 1, -h.y + 1, _size.x - 6, _size.y - 2), Color("#d8d4c8"))
-			for i in 4:
-				draw_rect(Rect2(-h.x + 3 + i * 5, -h.y, 3, 1), Color("#1d2433"))
-				draw_rect(Rect2(-h.x + 3 + i * 5, h.y - 1, 3, 1), Color("#1d2433"))
-	draw_rect(Rect2(h.x - 7, -h.y + 1, 2, _size.y - 2), Color("#1d2433"))   # windshield
-	draw_rect(Rect2(-h.x + 3, -h.y + 1, 2, _size.y - 2), Color("#1d2433"))  # rear window
-	draw_rect(Rect2(h.x - 1, -h.y + 1, 1, 2), Color("#fff3c0"))
-	draw_rect(Rect2(h.x - 1, h.y - 3, 1, 2), Color("#fff3c0"))
-	draw_rect(Rect2(-h.x, -h.y + 1, 1, 2), Color("#a01c1c"))
-	draw_rect(Rect2(-h.x, h.y - 3, 1, 2), Color("#a01c1c"))
+	draw_texture_rect(_tex, Rect2(-h, _size), false)   # generated sprite (art kit v1)
 
 
 ## True when the car is about to enter a junction that other cars already fill: wait outside instead of

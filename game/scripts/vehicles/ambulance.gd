@@ -12,8 +12,8 @@ enum Livery { SAN_JUDAS, ANGEL }
 const LENGTH := 24.0
 const WIDTH := 12.0
 const LIVERIES := {
-	Livery.SAN_JUDAS: {"body": Color("#e9e6df"), "hood": Color("#d3cfc6"), "stripe": Color("#c8323c")},
-	Livery.ANGEL: {"body": Color("#e0c650"), "hood": Color("#c8ae3e"), "stripe": Color("#2a56c8")},
+	Livery.SAN_JUDAS: preload("res://assets/vehicles/ambulance_san_judas.png"),
+	Livery.ANGEL: preload("res://assets/vehicles/ambulance_angel.png"),
 }
 
 var is_player := true
@@ -308,24 +308,14 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var h := Vector2(LENGTH, WIDTH) * 0.5
-	var lv: Dictionary = LIVERIES[livery]
 	draw_rect(Rect2(-h + Vector2(1.5, 1.5), Vector2(LENGTH, WIDTH)), Color(0, 0, 0, 0.4))   # shadow
-	draw_rect(Rect2(-h, Vector2(LENGTH, WIDTH)), lv.body)                       # box body
-	draw_rect(Rect2(7, -5, 5, 10), lv.hood)                                    # cab hood
-	draw_rect(Rect2(5, -5, 2, 10), Color("#24334d"))                                    # windshield
-	draw_rect(Rect2(-12, -6, 17, 1), lv.stripe)                                  # side stripes
-	draw_rect(Rect2(-12, 5, 17, 1), lv.stripe)
-	draw_rect(Rect2(-7, -1, 6, 2), lv.stripe)                                    # roof cross
-	draw_rect(Rect2(-5, -3, 2, 6), lv.stripe)
+	draw_texture_rect(LIVERIES[livery], Rect2(-h, Vector2(LENGTH, WIDTH)), false)   # generated sprite (art kit v1)
 	# Light bar
 	var red_on := fmod(_flash * 4.0, 1.0) < 0.5
 	var red := Color("#ff3040") if siren_on and red_on else Color("#6a1c22")
 	var blue := Color("#4070ff") if siren_on and not red_on else Color("#1c2a6a")
 	draw_rect(Rect2(2, -5, 2, 5), red)
 	draw_rect(Rect2(2, 0, 2, 5), blue)
-	# Lights
-	draw_rect(Rect2(11, -5, 1, 2), Color("#fff3c0"))
-	draw_rect(Rect2(11, 3, 1, 2), Color("#fff3c0"))
 	var tail := Color("#ff4040") if _brake > 0.1 else Color("#8a1a1a")
 	draw_rect(Rect2(-12, -5, 1, 2), tail)
 	draw_rect(Rect2(-12, 3, 1, 2), tail)

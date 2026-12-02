@@ -75,6 +75,7 @@ func _map_test() -> void:
 func _call_gap_test() -> void:
 	var calls: Node = _main.calls
 	var amb: Node2D = _main.ambulance
+	amb.collision_mask = 0   # the test slides the car through whatever is there (a building on a dense map)
 	amb.input_enabled = false
 	amb.velocity = Vector2.ZERO
 	calls.marker.clear()

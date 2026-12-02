@@ -8,5 +8,5 @@ Rebuild the kit from these: `tools/artgen_ai/build_kit.sh` (chroma-key, supersam
 to native size, snap to the 32 style-v1 colours in Lab, hard alpha, 1 px ink outline on vehicles, vertical symmetry for
 vehicles, seam-checked random windows for tiles), then `kit_check.py` + `kit_sheet.py`.
 
-Not generated (copied from `placeholder/`): sidewalk tiles (generated joints do not align across variants), <=8 px clutter props, edges, markings.
+Not generated (copied from `placeholder/`): sidewalk and "ground" tiles (generated joints misalign across variants; generated ground is too stripy at map scale), <=8 px clutter props, edges, markings.
 `tools/artgen_ai/preview.py KIT OUT.png` composes a small street scene to compare kits.
