@@ -1,0 +1,40 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Godot + export templates
+        uses: actions/cache@v4
+        with:
+          path: .godot-bin
+          key: godot-android-${{ hashFiles('.godot-version') }}
+
+      - name: Export APK
+        run: bash tools/export_android.sh debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MidnightCallMex-debug-apk
+          path: build/android/*.apk
+          retention-days: 14
