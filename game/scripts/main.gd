@@ -124,6 +124,8 @@ func _ready() -> void:
 		camera.zoom_target = float(cli.zoom)
 		camera.zoom = Vector2.ONE * camera.zoom_target
 
+	add_child(MobileControls.new())
+
 	if cli.has("autodrive") or cli.has("scenario") or cli.has("quit-after") or cli.has("screenshot"):
 		var bot := AutoDriver.new()
 		bot.main = self
