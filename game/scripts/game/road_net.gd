@@ -105,6 +105,20 @@ func nearest_hospital(p: Vector2, stop := "bay") -> Dictionary:
 	return best
 
 
+## Hospital with the longest drive from `p` to its `stop` point, ignoring the ones `p` is already at.
+func furthest_hospital(p: Vector2, stop := "bay") -> Dictionary:
+	var best := {}
+	var bd := 0.0
+	for h: Dictionary in hospitals:
+		if p.distance_to(h[stop]) < Tuning.arrival_radius * 2.0:
+			continue
+		var d := route_length(p, h[stop])
+		if d > bd:
+			bd = d
+			best = h
+	return best
+
+
 ## Length (px) of route(from, to).
 func route_length(from: Vector2, to: Vector2) -> float:
 	var r := route(from, to)

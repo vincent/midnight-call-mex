@@ -17,6 +17,10 @@ const QTA_POS   := Vector2(440.0, 232.0) ## Fixed position, bottom-right.
 const QTA_R     := 20.0                  ## Button circle radius.
 const QTA_TOUCH_R := QTA_R * 1.8        ## Generous touch target.
 
+const AUTO_POS  := Vector2(440.0, 190.0) ## Steering-assist toggle, above the QTA button.
+const AUTO_R    := 14.0
+const AUTO_TOUCH_R := AUTO_R * 2.0
+
 const STEER_T  := 0.28
 const DRIVE_T  := 0.28
 
@@ -26,6 +30,8 @@ var _joy_start  := Vector2.ZERO
 var _joy_cur    := Vector2.ZERO
 
 var _qta_idx    := -1
+var _auto_idx   := -1
+var assist: Assist       ## Set by main: lights the AUTO button while the assist is on.
 
 # --- Action state (avoid redundant action_press/release calls) ---
 var _held: Dictionary = {}
@@ -72,8 +78,15 @@ func _on_touch(e: InputEventScreenTouch) -> void:
             _qta_idx = e.index
             _press("action", true)
             get_viewport().set_input_as_handled()
+        elif _auto_idx < 0 and p.distance_to(AUTO_POS) <= AUTO_TOUCH_R:
+            _auto_idx = e.index
+            _press("assist_toggle", true)
+            get_viewport().set_input_as_handled()
     else:
-        if e.index == _joy_idx:
+        if e.index == _auto_idx:
+            _auto_idx = -1
+            _press("assist_toggle", false)
+        elif e.index == _joy_idx:
             _joy_idx = -1
             _apply_joy(Vector2.ZERO)
         elif e.index == _qta_idx:
@@ -136,6 +149,15 @@ func _draw() -> void:
     var knob_a := 0.60 if _joy_idx >= 0 else 0.22
     _canvas.draw_circle(knob, KNOB_R, Color(1.0, 1.0, 1.0, knob_a))
 
+    # ---- AUTO (steering assist) button ----
+    var auto_on := assist != null and assist.active
+    _canvas.draw_circle(AUTO_POS, AUTO_R,
+        Color(0.2, 0.65, 0.85, 0.75) if auto_on else Color(0.2, 0.2, 0.25, 0.45))
+    _canvas.draw_arc(AUTO_POS, AUTO_R, 0.0, TAU, 28,
+        Color(1.0, 1.0, 1.0, 0.7 if auto_on else 0.28), 1.0)
+    _canvas.draw_string(ThemeDB.fallback_font, AUTO_POS + Vector2(-10.0, 3.0), "AUTO",
+        HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color(1.0, 1.0, 1.0, 0.95 if auto_on else 0.7))
+
     # ---- QTA button ----
     var active := _qta_idx >= 0
     _canvas.draw_circle(QTA_POS, QTA_R,
@@ -146,3 +168,9 @@ func _draw() -> void:
     _canvas.draw_string(font, QTA_POS + Vector2(-11.0, 4.0), "QTA",
         HORIZONTAL_ALIGNMENT_LEFT, -1, 9,
         Color(1.0, 1.0, 1.0, 0.95 if active else 0.75))
+
+
+## Redraws the buttons (the AUTO button follows the assist state).
+func refresh() -> void:
+    if _canvas:
+        _canvas.queue_redraw()

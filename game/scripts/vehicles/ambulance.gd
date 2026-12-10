@@ -19,6 +19,7 @@ const LIVERIES := {
 var is_player := true
 var livery := Livery.SAN_JUDAS
 var ai: Autopilot              ## When set, drives instead of the player input.
+var assist: Assist             ## Player only: steering assist along a route (the player keeps the pedals).
 var speed_mult := 1.0          ## Top speed / engine multiplier (rival handicap).
 var siren_on := false
 var damage := 0.0            ## 0..100. Reduces engine power and top speed.
@@ -157,6 +158,8 @@ func _physics_process(delta: float) -> void:
 		_throttle = Input.get_action_strength("gas")
 		_brake = Input.get_action_strength("brake")
 		steer = Input.get_axis("steer_left", "steer_right")
+		if assist != null and assist.active:
+			steer = assist.steer(self, delta, steer)   # steering only: speed stays with the player
 
 	var perf := performance()
 	var fwd := transform.x
