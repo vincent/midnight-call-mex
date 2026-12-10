@@ -28,6 +28,7 @@ var hud: Hud
 var calls: CallManager
 var marker: CallMarker
 var rival: Rival
+var assist: Assist
 var traffic: Array[TrafficCar] = []
 var cli := {}
 
@@ -105,6 +106,12 @@ func _ready() -> void:
 		if map:
 			map_surface.track(rival.body)
 
+	assist = Assist.new()
+	assist.nav = nav
+	assist.calls = calls
+	assist.body = ambulance
+	add_child(assist)
+
 	if cli.has("follow-rival") and rival:
 		camera.target = rival.body   # debug: watch the rival
 
@@ -113,6 +120,7 @@ func _ready() -> void:
 	hud.camera = camera
 	hud.calls = calls
 	hud.rival = rival
+	hud.assist = assist
 	hud.nav = nav
 	hud.roads = roads
 	hud.surface = map_surface
@@ -124,7 +132,10 @@ func _ready() -> void:
 		camera.zoom_target = float(cli.zoom)
 		camera.zoom = Vector2.ONE * camera.zoom_target
 
-	add_child(MobileControls.new())
+	var mobile := MobileControls.new()
+	mobile.assist = assist
+	assist.toggled.connect(func(_on: bool) -> void: mobile.refresh())
+	add_child(mobile)
 
 	if cli.has("autodrive") or cli.has("scenario") or cli.has("quit-after") or cli.has("screenshot"):
 		var bot := AutoDriver.new()
