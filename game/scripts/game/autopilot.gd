@@ -131,20 +131,37 @@ func _carrot(pos: Vector2, ahead: float) -> Vector2:
 	return route[route.size() - 1]
 
 
+## Moves `wp` past waypoints already reached and returns the waypoint being driven to.
+func _advance(pos: Vector2) -> Vector2:
+	var target_point := route[mini(wp, route.size() - 1)]
+	if wp < route.size() - 1:
+		var nxt := route[wp + 1]
+		var d := pos.distance_to(target_point)
+		if d < 16.0 or (d < 60.0 and (pos - target_point).dot((nxt - target_point).normalized()) > 0.0):
+			wp += 1
+			target_point = route[wp]
+	return target_point
+
+
+## Steering only (-1..1), for the player's assist: speed stays with the player, so no speed targeting,
+## no braking and no unstick logic. Returns 0 without a route.
+func steer_only(body: Ambulance) -> float:
+	if not has_route():
+		return 0.0
+	var pos := body.global_position
+	var target_point := _advance(pos)
+	var last := wp >= route.size() - 1
+	var aim := target_point if last else _carrot(pos, clampf(absf(body.forward_speed) * 0.2, 16.0, carrot_max))
+	return clampf(angle_difference(body.rotation, (aim - pos).angle()) * steer_gain, -1.0, 1.0)
+
+
 ## Returns Vector3(gas, brake, steer) for this frame.
 func update(body: Ambulance, delta: float) -> Vector3:
 	if not has_route():
 		return Vector3(0.0, 1.0 if body.forward_speed > 5.0 else 0.0, 0.0)
 	var pos := body.global_position
+	var target_point := _advance(pos)
 	var last := wp >= route.size() - 1
-	var target_point := route[mini(wp, route.size() - 1)]
-	if not last:
-		var nxt := route[wp + 1]
-		var d := pos.distance_to(target_point)
-		if d < 16.0 or (d < 60.0 and (pos - target_point).dot((nxt - target_point).normalized()) > 0.0):
-			wp += 1
-			last = wp >= route.size() - 1
-			target_point = route[wp]
 	var dist := pos.distance_to(target_point)
 	var speed := body.forward_speed
 	var aim := target_point if last else _carrot(pos, clampf(absf(speed) * 0.2, 16.0, carrot_max))

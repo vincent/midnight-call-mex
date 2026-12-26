@@ -10,6 +10,7 @@ const MINIMAP := Rect2(394, 4, 82, 82)
 var ambulance: Ambulance
 var calls: CallManager
 var rival: Rival
+var assist: Assist        ## Optional: shows "AUTO" while the steering assist is on.
 var nav: RoadNet
 var roads: RoadGraph   ## Map mode only (road name above the speed; debug panel: road under the ambulance).
 var surface: MapSurface   ## Map mode only (median / furniture blocking toggles in the footer).
@@ -137,7 +138,7 @@ func _draw_hud() -> void:
 			_draw_target_arrow()   # last, so the radio box never hides it
 	if nav and not show_map:
 		_panel.draw_rect(MINIMAP.grow(2.0), Color(0, 0, 0, 0.7))
-	_text(Vector2(6, 266), "WASD drive · SPACE siren/CPR · M map · PgUp/Dn zoom · R reset · F1 debug", 7, Color("#7a7a86"))
+	_text(Vector2(6, 266), "WASD drive · SPACE siren/CPR · T auto-steer · M map · PgUp/Dn zoom · R reset · F1 debug", 7, Color("#7a7a86"))
 	if surface:
 		_text(Vector2(300, 266), "F3 medians %s · F4 furniture %s" % [_on_off(surface.medians_solid),
 			_on_off(surface.props_solid)], 7, Color("#7a7a86"), 174, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -177,6 +178,9 @@ func _draw_money_clock() -> void:
 	p.draw_rect(Rect2(186, 4, 108, 16), Color(0, 0, 0, 0.55))
 	_text(Vector2(191, 16), GameState.money_text(int(_shown_money)), 10, Color("#90f090"))
 	_text(Vector2(254, 16), GameState.clock_text(), 10, Color("#ffd27a"))
+	if assist and assist.active:
+		p.draw_rect(Rect2(186, 22, 34, 12), Color(0.1, 0.35, 0.45, 0.85))
+		_text(Vector2(190, 31), "AUTO", 8, Color("#8ae8ff"))
 
 
 func _draw_objective() -> void:

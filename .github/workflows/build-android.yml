@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: write
+
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
@@ -34,7 +38,22 @@ jobs:
         run: bash tools/export_android.sh debug
 
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: MidnightCallMex-debug-apk
           path: build/android/*.apk
           retention-days: 14
+
+      # One comment per PR, updated on every push: open it on the phone, download the artifact, install.
+      # (Fork PRs get a read-only token, so this step is allowed to fail.)
+      - name: Comment APK link on the PR
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR" --repo "${{ github.repository }}" --edit-last --create-if-none --body \
+            "📱 **Android debug APK** for \`${SHA:0:7}\`: [download]($ARTIFACT_URL) (zip, kept 14 days). Unzip, then install the .apk on your phone."

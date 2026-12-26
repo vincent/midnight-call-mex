@@ -9,6 +9,7 @@ func _ready() -> void:
 	_add("steer_left", [_key(KEY_A), _key(KEY_LEFT), _axis(JOY_AXIS_LEFT_X, -1.0), _button(JOY_BUTTON_DPAD_LEFT)])
 	_add("steer_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0), _button(JOY_BUTTON_DPAD_RIGHT)])
 	_add("action", [_key(KEY_SPACE), _button(JOY_BUTTON_X)])
+	_add("assist_toggle", [_key(KEY_T), _button(JOY_BUTTON_RIGHT_SHOULDER)])   # steering assist (semi-auto)
 	_add("toggle_map", [_letter(KEY_M), _button(JOY_BUTTON_Y)])   # the letter M, whatever the layout
 	_add("zoom_in", [_key(KEY_PAGEUP)])
 	_add("zoom_out", [_key(KEY_PAGEDOWN)])
